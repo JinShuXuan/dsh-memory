@@ -50,10 +50,10 @@ const api = {
 };
 
 // --- 0. 注册 ---------------------------------------------------------------
-check("注册 3 个工具，且都是 string 输出", () => {
+check("注册 4 个工具，且都是 string 输出", () => {
   const info = registerSkillDrafts(api);
-  assert.deepEqual(info.tools.sort(), ["memory_skill_draft", "memory_skill_list", "memory_skill_suggest"]);
-  assert.equal(registered.size, 3);
+  assert.deepEqual(info.tools.sort(), ["memory_skill_draft", "memory_skill_list", "memory_skill_promote", "memory_skill_suggest"]);
+  assert.equal(registered.size, 4);
   for (const def of registered.values()) {
     assert.equal(def.output.schema.type, "string");
     assert.equal(typeof def.execute, "function");

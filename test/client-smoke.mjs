@@ -164,6 +164,8 @@ const buttonText = (b) => flatText(b.children || []).trim();
 
 // ── 假 fetch ───────────────────────────────────────────────────────────────
 const BASE0 = "/api/dsh-memory";
+// 待审队列夹具：默认空，⑤ 号用例往里塞数据
+const PENDING = [];
 const STATS = {
   root: "D:\\memory",
   gate: "assist",
@@ -204,7 +206,7 @@ const fakeFetch = async (url, init = {}) => {
   if (path.endsWith("/diag")) return { ok: true, status: 200, json: async () => ({ ok: true, data: DIAG }) };
   if (path.endsWith("/stats")) return { ok: true, status: 200, json: async () => ({ ok: true, data: STATS }) };
   if (path.endsWith("/browse")) return { ok: true, status: 200, json: async () => ({ ok: true, data: { mode: "facts", total: 1, rows: [{ id: "abcdef12345", subject: "user", predicate: "likes", value: "鱼", pinned: 0, short_id: "#12345" }] } }) };
-  if (path.endsWith("/pending")) return { ok: true, status: 200, json: async () => ({ ok: true, data: [] }) };
+  if (path.endsWith("/pending")) return { ok: true, status: 200, json: async () => ({ ok: true, data: PENDING }) };
   if (path.endsWith("/config")) {
     return {
       ok: true,
@@ -327,6 +329,61 @@ async function main() {
   assert.equal(cfgPost.body?.extractor?.apiKey, undefined, "掩码 apiKey 不应写回");
   assert.equal(cfgPost.body?.root, "D:\\memory", "非密钥字段应正常回传");
 
+  // ⑤ 审批：目标是助手事实的重放疑点折叠成计数，展开后才出现正文；疑点始终只能驳回
+  PENDING.push(
+    {
+      id: "pr_conflict_1",
+      memory_id: "m_target_user",
+      reason: "conflict",
+      created_at: Date.now(),
+      target_subject: "user",
+      candidate: { value: "普通冲突正文", subject: "user", predicate: "prefers" },
+    },
+    {
+      id: "pr_susp_a1",
+      memory_id: "m_target_a1",
+      reason: "replay_suspicion",
+      created_at: Date.now(),
+      target_subject: "assistant",
+      candidate: { value: "重放疑点：甲", subject: "user", predicate: "replay_suspicion" },
+    },
+    {
+      id: "pr_susp_a2",
+      memory_id: "m_target_a2",
+      reason: "replay_suspicion",
+      created_at: Date.now(),
+      target_subject: "assistant",
+      candidate: { value: "重放疑点：乙", subject: "user", predicate: "replay_suspicion" },
+    },
+  );
+  await renderRoot(settingsComp, {}, {
+    interact: async (tree, rerender) => {
+      const reviewTab = buttons(tree).find((b) => buttonText(b) === "审批");
+      assert.ok(reviewTab, "找不到「审批」页签按钮");
+      reviewTab.props.onClick?.();
+      const reviewTree = await rerender();
+      const collapsed = flatText(reviewTree);
+      assert.ok(collapsed.includes("普通冲突正文"), `非疑点冲突应平铺，实际：${collapsed.slice(0, 400)}`);
+      assert.ok(collapsed.includes("助手侧疑点 · 2 条"), `应折叠 2 条助手侧疑点，实际：${collapsed.slice(0, 400)}`);
+      assert.ok(!collapsed.includes("重放疑点：甲"), "折叠态不应渲染疑点正文");
+      assert.equal(
+        buttons(reviewTree).filter((b) => buttonText(b) === "通过").length,
+        1,
+        "疑点不可通过：只有普通冲突行该有「通过」按钮",
+      );
+      const expandBtn = buttons(reviewTree).find((b) => buttonText(b) === "展开");
+      assert.ok(expandBtn, "折叠行缺少「展开」按钮");
+      expandBtn.props.onClick?.();
+      const expanded = flatText(await rerender());
+      assert.ok(expanded.includes("重放疑点：甲") && expanded.includes("重放疑点：乙"), `展开后应出现两条疑点，实际：${expanded.slice(0, 500)}`);
+      assert.equal(
+        buttons(await rerender()).filter((b) => buttonText(b) === "通过").length,
+        1,
+        "展开后疑点仍不可通过",
+      );
+    },
+  });
+
   // ③ 401：换一个 ESM 实例（模块内探测缓存不共享），全 401 时必须渲染出 401 与 base
   mode401 = true;
   const def401 = await loadClient("unauthorized");
@@ -339,7 +396,7 @@ async function main() {
   assert.ok(errorText.includes(BASE0), "401 场景应显示实际 base");
   assert.ok(errorText.includes("重试"), "401 场景应提供重试按钮");
 
-  console.log("PASS client smoke: 3 slots, inject deep-equal, render ok, config mask-safe, 401 banner ok");
+  console.log("PASS client smoke: 3 slots, inject deep-equal, render ok, config mask-safe, review fold ok, 401 banner ok");
 }
 
 try {

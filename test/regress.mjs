@@ -156,4 +156,24 @@ ok("recall 回填未进 FTS 的旧 episode", () => {
   }
 });
 
+// ---- 注入窗口：以当前轮为锚（2026-11-12 修复：长会话 6 次后永久静音）----
+ok("注入窗口以当前轮为锚，配额用满后仍能滑出", () => {
+  const { s, dir } = memStore();
+  try {
+    for (let t = 1; t <= 6; t += 1) s.markInjected("sess-win", t);
+    A.equal(s.sessionInjects("sess-win", 7, 40), 6, "窗口内 6 次全部计入");
+    A.equal(s.sessionInjects("sess-win", 45, 40), 1, "当前轮 45：仅 turn 6 仍在窗口内");
+    A.equal(s.sessionInjects("sess-win", 46, 40), 0, "当前轮 46：窗口滑出，恢复注入");
+    A.equal(s.sessionInjects("sess-win", undefined, 40), 6, "缺当前轮时回退旧锚点");
+    A.equal(s.sessionInjects("sess-win", 7, 0), 6, "窗口 0 = 整会话累计");
+  } finally {
+    try {
+      s.db.close();
+    } catch {
+      /* ignore */
+    }
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 console.log(`\n${pass} passed${process.exitCode ? ", some failed" : ""}`);

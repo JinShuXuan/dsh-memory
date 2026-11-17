@@ -30,11 +30,12 @@ export const GROUPS = [
   {
     name: "memory_skill",
     description:
-      "skill 草稿：draft 写经验步骤（3-8 步）、list 看草稿与成熟度、suggest 按 subject 提沉淀建议。",
+      "skill 草稿：draft 写经验步骤（3-8 步）、list 看草稿与成熟度、suggest 按 subject 提沉淀建议、promote 推进成熟度（success 累计 3 次自动 active 并进常驻卡）。",
     actions: {
       draft: "memory_skill_draft",
       list: "memory_skill_list",
       suggest: "memory_skill_suggest",
+      promote: "memory_skill_promote",
     },
   },
 ];
@@ -127,11 +128,18 @@ export async function mergeMemoryTools(api = {}) {
       onReport: async (result, fields) => {
         const hits = Number(result?.hits ?? 0);
         if (!result?.ok || hits < 2) return;
+        const symptom = oneLine(fields.symptom);
         const steps = [
-          `现象：${oneLine(fields.symptom)}`,
+          `现象：${symptom}`,
           `根因：${oneLine(fields.root_cause)}`,
           `做法：${oneLine(fields.lesson)}`,
         ].filter((s) => s.slice(s.indexOf("：") + 1).trim().length > 4);
+        // 2026-11-13（S4）：自动上报通常没填根因/做法；同一签名复现 ≥3 次也起草，标明待补，避免链条空转
+        if (steps.length < 3) {
+          if (hits < 3 || symptom.length < 8) return;
+          steps.push("根因：待补（下次复现时用 memory_error report 补 root_cause）");
+          steps.push("做法：待补（确认后写 lesson，下次开工预检就会带出来）");
+        }
         if (steps.length < 3) return;
         try {
           const out = upsertDraft({

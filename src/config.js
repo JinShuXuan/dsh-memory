@@ -10,11 +10,17 @@ export const DEFAULTS = {
   root: "",
   ui: { lang: "auto" },
   gate: "assist", // off | shadow | assist
-  hits: 6,
-  hitsChars: 800,
-  rulesChars: 800,
-  sessionInjects: 6,
+  // 2026-11-13（S1/S2，用户要求多注入 + 降噪）：hits 6→10、hitsChars 800→1200、
+  // sessionInjects 6→20、rulesChars 800→1000；新增注入侧相关性下限与 auto 类单轮上限。
+  hits: 10,
+  hitsChars: 1200,
+  rulesChars: 1100,
+  sessionInjects: 20,
   sessionInjectWindow: 40,
+  hitMinRel: 0.12, // 注入侧相关度下限（0 关闭），低于此值的命中不进 <memory_hits>
+  autoMaxPerTurn: 3, // 单轮最多带几条 source_type=auto 的命中（0 表示不限）
+  // 2026-11-13（S1）：L0 硬约束层，取用户拍板类事实，每轮必带、不占 sessionInjects 配额
+  rules: { enabled: true, max: 10, charsEach: 40 },
   extractor: {
     enabled: false,
     baseURL: "",
@@ -60,11 +66,19 @@ export const DEFAULTS = {
     llm: { model: "", baseURL: "", apiKey: "", timeoutMs: 30000 },
   },
   replay: { enabled: true, auto: false, maxAttempts: 3, settleAfter: 2, perRun: 20, maxCalls: 5 },
+  // 2026-11-17（T2）：睡眠调度。后台维护作业（向量/抽取/遗忘+抽象/重放）只在
+  // 「用户久未活动 + 夜间窗口」里跑；enabled=false 即回到「打开就跑」之外的完全不跑。
+  sleep: {
+    enabled: true,
+    idleMin: 30, // 距最后一次活动（meta.last_active_at）≥ 这么多分钟才算空闲
+    window: ["01:00", "06:00"], // 本地时间区间，支持跨零点（如 ["23:00","04:00"]）
+    maxCallsPerNight: 8, // 本夜最多跑几个作业（一轮最多 4 个：向量/抽取/维护/重放）
+  },
   budget: { monthlyYuan: 20, costPerCallYuan: 0.005 },
   // 2026-11-11 索引地基：两者任一置 false 即回到旧行为（LIKE 兜底 / RRF 排序）
   fts: { enabled: true, dualColumn: true },
   fusion: { enabled: true, wBm25: 0.45, wVec: 0.35, wStrength: 0.2 },
-  // 只有真正注入提示词或 memory_get 取用才回流；纯检索不写（尊重 2026-11-10 的只读决定）
+  // memory_get 取原文才回流（2026-11-17 T0 后注入不再写分）；纯检索不写（尊重 2026-11-10 的只读决定）
   recallWriteback: { enabled: true, weight: 0.5, top: 3 },
 };
 

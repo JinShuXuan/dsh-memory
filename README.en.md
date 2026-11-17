@@ -30,21 +30,23 @@ In the settings panel you can **pick the memory directory with a native folder d
 
 ### Tools exposed to the model
 
-Nine tools are always available:
+Eleven tools are always available (fine-grained maintenance actions are folded into an `action` field and no longer registered separately):
 
 | Tool | Purpose |
 |---|---|
 | `memory_store` | Write a fact; deduplicates and resolves conflicts |
 | `memory_search` | Search the fact store (read-only, does not count as an access) |
 | `memory_recall` | Search raw conversation episodes |
-| `memory_get` | Read one fact in full |
+| `memory_get` | Read one fact in full (the only read that writes back an access) |
 | `memory_link` | Create / remove / list edges between facts |
-| `memory_delete` | Soft delete (recoverable) |
-| `memory_review` | Approve or reject facts waiting in the review queue |
-| `memory_extract` | Manually trigger extraction on a conversation |
-| `memory_pin` | Keep a fact on the always-injected card |
+| `memory_admin` | Maintenance entry: `delete`, `purge`, `pin`, `restore`, `review` |
+| `memory_health` | Health entry: `stats`, `health`, `journal`, `decay-dry`, `decay-apply`, `rebuild`, `extract`, `replay` |
+| `memory_abstract` | Abstraction: `dry-run`, `run`, `list`, `review` |
+| `paper` | Paper library: `ingest`, `search`, `chunk`, `delete` |
+| `memory_error` | Error ledger: `report`, `search`, `writeback` |
+| `memory_skill` | Skill drafts: `draft`, `list`, `suggest`, `promote` |
 
-Maintenance tools are loaded on demand: `memory_stats`, `memory_health`, `memory_abstract`, `memory_decay`, `memory_restore`, `memory_purge`, `memory_reindex`, `memory_admin`, `paper`.
+> Quoted values are `action` arguments. Names such as `memory_delete`, `memory_pin`, `memory_extract`, `memory_stats`, `memory_decay`, `memory_reindex`, `memory_restore`, `memory_purge` and `paper_ingest` are **no longer separate tools**; they live behind `memory_admin` / `memory_health` / `paper`.
 
 ### Injection
 

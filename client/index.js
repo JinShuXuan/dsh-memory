@@ -105,6 +105,26 @@ window.__ModuleLoader__.load({
         return json && json.data !== undefined ? json.data : json;
       }
 
+      /**
+       * T1（错误归因）：可选探一次 /diag，用来展示 initError / logPath 等真因。
+       * A1 的 /diag 字段可能缺席，任何失败都静默返回 null → 面板退回旧文案。
+       */
+      async function fetchDiagFallback(base) {
+        try {
+          const res = await fetch(String(base || apiBase || API_BASES[0]) + "/diag", {
+            method: "GET",
+            credentials: "same-origin",
+            headers: { accept: "application/json" },
+            cache: "no-store",
+          });
+          if (!res.ok) return null;
+          const json = await res.json();
+          return json && json.data !== undefined ? json.data : json;
+        } catch {
+          return null;
+        }
+      }
+
       // ── 小工具 ─────────────────────────────────────────────────────────────
       const n = (v) => (typeof v === "number" && Number.isFinite(v) ? v.toLocaleString("zh-CN") : String(v ?? 0));
       const getPath = (obj, key) => String(key).split(".").reduce((o, k) => (o == null ? undefined : o[k]), obj);
@@ -121,9 +141,10 @@ window.__ModuleLoader__.load({
       };
       const MODE_LABEL = {
         facts: "事实", skill: "技能", lesson: "教训", decision: "决策", error: "错误台账",
-        staged: "待审/K 线", archive: "归档", timeline: "时间线", node: "节点", all: "全部",
+        staged: "待审/K 线", archive: "归档", timeline: "时间线", all: "全部", trash: "回收站",
       };
-      const MODE_KEYS = ["facts", "skill", "lesson", "decision", "error", "staged", "archive", "timeline"];
+      // 2026-11-17（A7）：node 入口删除（mtype 里永远没有 node，只留空页）；教训/技能现在有真实数据源
+      const MODE_KEYS = ["facts", "skill", "lesson", "decision", "error", "staged", "archive", "timeline", "trash"];
 
       // 主题无关：只用 currentColor / inherit + 中性半透明底，深浅色自动跟随。
       const LINE = "1px solid rgba(127,127,127,.28)";
@@ -222,16 +243,31 @@ window.__ModuleLoader__.load({
         return children;
       }
 
-      const STATUS_TEXT = (status) => {
+      // T1（错误归因）：404/网络失败时优先报库初始化的真因（/diag 的 initError），
+      // 拿不到就退回原文案，不改变既有排查路径。
+      const initErrorOf = (extra) => extra?.initError || extra?.init_error || extra?.initErr || null;
+      const logPathOf = (extra) => {
+        const raw = extra?.logPath || extra?.log_path || extra?.logFile || extra?.log_file || extra?.logPaths || extra?.log_paths;
+        const first = Array.isArray(raw) ? raw[0] : raw;
+        return first ? String(first) : null;
+      };
+      const STATUS_TEXT = (status, extra) => {
+        const initError = initErrorOf(extra);
         if (status === 401) return "HTTP 401 · 未登录：请从 DSH 界面打开（独立地址 /ui 没有登录态）";
-        if (status === 404) return "HTTP 404 · host 路由未挂载：检查 dsh-memory 插件是否启用";
-        if (!status) return "网络不可达：host 未响应";
+        if (status === 404) {
+          return initError
+            ? `记忆库未就绪：${initError}`
+            : "HTTP 404 · host 路由未挂载：检查 dsh-memory 插件是否启用";
+        }
+        if (!status) return initError ? `记忆库未就绪：${initError}` : "网络不可达：host 未响应";
         return `HTTP ${status}`;
       };
 
       function ErrorBanner(props) {
-        const { error, onRetry, tried } = props || {};
+        const { error, onRetry, tried, diag } = props || {};
         const status = error?.status ?? 0;
+        const initError = initErrorOf(diag);
+        const logPath = logPathOf(diag);
         return h(
           "div",
           {
@@ -241,12 +277,18 @@ window.__ModuleLoader__.load({
               padding: "8px 10px", margin: "8px 0", background: S.soft, fontSize: 12, color: "var(--danger, #e05252)",
             },
           },
-          h("div", { style: { fontWeight: 600 } }, STATUS_TEXT(status)),
+          h("div", { style: { fontWeight: 600 } }, STATUS_TEXT(status, diag)),
           h("div", { style: { color: "inherit", opacity: 0.85, marginTop: 2 } },
             h("code", null, `${error?.path || "/diag"} @ ${error?.base || apiBase || "?"}`),
             error?.message ? ` · ${error.message}` : "",
             error?.code ? ` · ${error.code}` : "",
           ),
+          initError || logPath
+            ? h("div", { style: { marginTop: 4, opacity: 0.9 } },
+                initError ? h("div", null, `初始化错误：${initError}`) : null,
+                logPath ? h("div", null, "日志：", h("code", null, logPath)) : null,
+              )
+            : null,
           Array.isArray(tried) && tried.length
             ? h("div", { style: { marginTop: 4, opacity: 0.75 } }, "已尝试：" + tried.map((x) => `${x.base} → ${x.status || "网络错误"}`).join("；"))
             : null,
@@ -262,11 +304,14 @@ window.__ModuleLoader__.load({
         const [tried, setTried] = React.useState([]);
         const [base, setBase] = React.useState("");
         const [error, setError] = React.useState(null);
+        // T1（错误归因）：失败时额外拿到的 /diag 数据（initError / logPath），拿不到为 null
+        const [failedDiag, setFailedDiag] = React.useState(null);
 
         const load = React.useCallback(async (force) => {
           if (force) resetProbe();
           setPhase("loading");
           setError(null);
+          setFailedDiag(null);
           const pr = await probe();
           setTried(pr.tried);
           setBase(pr.base);
@@ -274,6 +319,7 @@ window.__ModuleLoader__.load({
           if (!pr.ok) {
             const first = (pr.tried && pr.tried[0]) || {};
             setError(new ApiError(first.error || "无法连接记忆库接口", { status: first.status || 0, path: "/diag", base: pr.base }));
+            setFailedDiag(await fetchDiagFallback(pr.base || apiBase));
             setPhase("error");
             return;
           }
@@ -283,6 +329,7 @@ window.__ModuleLoader__.load({
             setPhase("ready");
           } catch (err) {
             setError(err);
+            setFailedDiag(await fetchDiagFallback(apiBase));
             setPhase("error");
           }
         }, []);
@@ -298,7 +345,7 @@ window.__ModuleLoader__.load({
           };
         }, [load]);
 
-        return { phase, stats, diag, tried, base, error, reload: () => load(true) };
+        return { phase, stats, diag, failedDiag, tried, base, error, reload: () => load(true) };
       }
 
       /** 侧边栏只要两个计数，单独轻量拉一次。 */
@@ -330,6 +377,8 @@ window.__ModuleLoader__.load({
         const c = s.counts || {};
         const subj = Array.isArray(s.subjects) ? s.subjects : [];
         const modes = s.modes && typeof s.modes === "object" ? Object.entries(s.modes).map(([k, v]) => ({ mode: MODE_LABEL[k] || k, count: v })) : [];
+        // T1（状态可见）：注入配额，服务端 /stats 的 injectQuota 来自 session_state（最近活跃会话）
+        const q = s.injectQuota && typeof s.injectQuota === "object" ? s.injectQuota : null;
         return h(
           "div",
           { style: { display: "flex", flexDirection: "column", gap: 12 } },
@@ -341,6 +390,19 @@ window.__ModuleLoader__.load({
             h(Stat, { label: "关联边", value: n(c.links ?? 0) }),
             h(Stat, { label: "向量", value: n(c.vectors ?? 0) }),
             h(Stat, { label: "回收站", value: n(c.trash ?? 0) }),
+          ),
+          h(Card, null,
+            h("div", { style: { ...S.row, justifyContent: "space-between" } },
+              h("strong", null, "记忆注入配额"),
+              q ? h(Dim, null, q.remaining == null ? "不限次数" : `剩余 ${n(q.remaining)} 次`) : null,
+            ),
+            q
+              ? h("div", { style: { ...S.row, marginTop: 6, fontSize: 12 } },
+                  h("span", { style: q.remaining === 0 ? S.danger : S.ok }, `记忆注入 ${n(q.used)}/${n(q.cap)}（窗口 ${n(q.window)} 轮）`),
+                  h("span", { style: S.dim }, "·"),
+                  h(Dim, null, `最近活跃会话 ${String(q.session || "").slice(-8) || "—"} · 当前第 ${n(q.turn)} 轮`),
+                )
+              : h(Dim, null, "记忆注入 0/上限（窗口 — 轮）：session_state 里还没有注入记录"),
           ),
           h(Card, null,
             h("div", { style: { ...S.row, justifyContent: "space-between" } },
@@ -419,11 +481,35 @@ window.__ModuleLoader__.load({
             setNotice("失败：" + (error?.message || error));
           }
         };
+        // T1（staged 采纳）：单个采纳 —— store 侧把 stage 改回 active，下一轮即可被注入
+        const approveStage = async (row) => {
+          setNotice("");
+          try {
+            await call("/staged-approve", "POST", { id: row.id });
+            setNotice("已采纳（进注入池）· " + (row.short_id || String(row.id).slice(-6)));
+            await load();
+          } catch (error) {
+            setNotice("失败：" + (error?.message || error));
+          }
+        };
+        // T1：一键采纳全部高置信（confidence ≥ 0.9）
+        const approveAllHigh = async () => {
+          if (!window.confirm("采纳全部置信度 ≥ 0.9 的暂存条？它们会立刻进入注入池。")) return;
+          setNotice("");
+          try {
+            const r = await call("/staged-approve-high", "POST", { minConfidence: 0.9 });
+            setNotice(`已采纳 ${n(r?.updated ?? 0)} 条高置信暂存`);
+            await load();
+          } catch (error) {
+            setNotice("失败：" + (error?.message || error));
+          }
+        };
 
         const rows = Array.isArray(res?.rows) ? res.rows : [];
         const total = Number(res?.total || 0);
         const subjects = Array.isArray(p?.stats?.subjects) ? p.stats.subjects : [];
         const isErrorMode = mode === "error";
+        const isTrash = mode === "trash";
 
         return h(
           "div",
@@ -443,6 +529,7 @@ window.__ModuleLoader__.load({
               : h("input", { style: S.input, placeholder: "主语过滤", value: subject, onChange: (e) => setSubject(e.target.value) }),
             h(Btn, { onClick: apply }, T.search),
             h(Btn, { onClick: () => load() }, T.refresh),
+            mode === "staged" ? h(Btn, { onClick: () => void approveAllHigh() }, "采纳全部高置信") : null,
           ),
           notice ? h(Dim, null, notice) : null,
           h(StateBlock, { phase, error: err, onRetry: load },
@@ -465,7 +552,7 @@ window.__ModuleLoader__.load({
                   h("div", { style: { ...S.row, cursor: "pointer", justifyContent: "space-between" }, onClick: () => setOpenId(expanded ? null : key) },
                     h("div", { style: { flex: "1 1 240px", minWidth: 0 } },
                       h("div", { style: { fontSize: 13, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: expanded ? "normal" : "nowrap" } }, title),
-                      h(Dim, null, `${isErrorMode ? "" : row.short_id || String(row.id).slice(-6) + " · "}${sub}${row.pinned ? " · 📌" : ""}${row.stage === "staged" ? " · 暂存" : ""}`),
+                      h(Dim, null, `${isErrorMode ? "" : row.short_id || String(row.id).slice(-6) + " · "}${sub}${row.pinned ? " · 📌" : ""}${row.stage === "staged" ? " · 暂存" : ""}${row.status === "deleted" || row.deleted_at ? " · 已删除" : ""}`),
                     ),
                     h(Dim, null, expanded ? T.close : T.detail),
                   ),
@@ -483,12 +570,16 @@ window.__ModuleLoader__.load({
                               h("div", null, `来源：${row.source_type || "—"} · 作用域：${row.scope || "global"}`),
                               h("div", null, `标签：${row.tags || "[]"}`),
                               h("div", null, `创建：${row.created_at || "—"} · 更新：${row.updated_at || "—"} · 访问 ${row.access_count ?? 0} 次`),
+                              row.deleted_at
+                                ? h("div", { style: S.danger }, `删除于：${new Date(Number(row.deleted_at)).toLocaleString("zh-CN")}`)
+                                : null,
                               h("div", null, `ID：${row.id}`),
                             ),
                         h("div", { style: { ...S.row, marginTop: 8 } },
+                          !isErrorMode && row.stage === "staged" && h(Btn, { onClick: () => void approveStage(row) }, "采纳"),
                           !isErrorMode && h(Btn, { onClick: () => void pin(row) }, row.pinned ? "取消钉选" : "钉选"),
-                          !isErrorMode && row.status !== "deleted" && h(Btn, { danger: true, onClick: () => { if (window.confirm("软删除这条记忆？可在回收站恢复。")) void act("/delete", row.id); } }, "软删"),
-                          !isErrorMode && row.status && row.status !== "active" && h(Btn, { onClick: () => void act("/restore", row.id) }, "恢复"),
+                          !isErrorMode && !isTrash && row.status !== "deleted" && h(Btn, { danger: true, onClick: () => { if (window.confirm("软删除这条记忆？可在回收站恢复。")) void act("/delete", row.id); } }, "软删"),
+                          !isErrorMode && ((row.status && row.status !== "active") || row.deleted_at) && h(Btn, { onClick: () => void act("/restore", row.id) }, "恢复"),
                         ))
                     : null,
                 );
@@ -510,6 +601,7 @@ window.__ModuleLoader__.load({
         const [rows, setRows] = React.useState([]);
         const [err, setErr] = React.useState(null);
         const [notice, setNotice] = React.useState("");
+        const [showLow, setShowLow] = React.useState(false);
 
         const load = React.useCallback(async () => {
           setPhase("loading");
@@ -531,25 +623,66 @@ window.__ModuleLoader__.load({
         const decide = async (row, action) => {
           try {
             await call(action === "approve" ? "/approve" : "/reject", "POST", { id: row.id });
-            setNotice(`${action === "approve" ? "已通过" : "已驳回"} · ${row.subject || row.id}`);
+            const who = row.candidate?.subject || row.subject || row.id;
+            setNotice(`${action === "approve" ? "已通过" : "已驳回"} · ${who}`);
             await load();
           } catch (error) {
             setNotice("失败：" + (error?.message || error));
           }
         };
 
+        const whenOf = (row) => {
+          const t = Number(row.created_at);
+          return Number.isFinite(t) && t > 1e11 ? new Date(t).toLocaleString() : String(row.created_at || "");
+        };
+
+        const suspicionOf = (row, cand) =>
+          String(cand.predicate ?? "") === "replay_suspicion" || row.reason === "replay_suspicion";
+
+        // /pending 现在带 target_subject：目标是助手事实的重放疑点属于噪音，
+        // 折叠成一行计数（上报不丢），其余条目照常平铺。目标缺失/悬空保持平铺，不被静默隐藏。
+        const primary = [];
+        const folded = [];
+        for (const row of rows) {
+          const cand = row.candidate && typeof row.candidate === "object" ? row.candidate : row;
+          if (suspicionOf(row, cand) && String(row.target_subject || "") === "assistant") folded.push(row);
+          else primary.push(row);
+        }
+
+        const renderRow = (row) => {
+          const cand = row.candidate && typeof row.candidate === "object" ? row.candidate : row;
+          const text = cand.value ?? row.value ?? "—";
+          const sub = `${cand.subject || "—"} · ${cand.predicate || "—"}`;
+          const reason = row.reason || "conflict";
+          const suspicion = suspicionOf(row, cand);
+          const target = row.memory_id
+            ? ` → 目标 ${String(row.memory_id).slice(-6)}${row.target_subject ? `（${row.target_subject}）` : ""}`
+            : "";
+          return h("div", { key: String(row.id), style: S.card },
+            h("div", { style: { fontSize: 13 } }, String(text)),
+            h(Dim, null, `${sub} · ${reason}${target} · ${whenOf(row)} · ${String(row.id).slice(-6)}`),
+            suspicion
+              ? h("div", { style: { ...S.dim, marginTop: 4 } }, "疑点不是事实：只能驳回，或直接修订目标记忆。")
+              : null,
+            h("div", { style: { ...S.row, marginTop: 6 } },
+              suspicion ? null : h(Btn, { onClick: () => void decide(row, "approve") }, "通过"),
+              h(Btn, { danger: true, onClick: () => void decide(row, "reject") }, "驳回"),
+            ),
+          );
+        };
+
         return h(StateBlock, { phase, error: err, onRetry: load },
           h("div", { style: { display: "flex", flexDirection: "column", gap: 8 } },
             notice ? h(Dim, null, notice) : null,
             rows.length === 0 ? h("div", { style: { ...S.dim, padding: 16 } }, "没有待审条目") : null,
-            rows.map((row) => h("div", { key: String(row.id), style: S.card },
-              h("div", { style: { fontSize: 13 } }, String(row.value ?? "—")),
-              h(Dim, null, `${row.subject || "—"} · ${row.predicate || "—"} · ${row.created_at || ""} · ${String(row.id).slice(-6)}`),
-              h("div", { style: { ...S.row, marginTop: 6 } },
-                h(Btn, { onClick: () => void decide(row, "approve") }, "通过"),
-                h(Btn, { danger: true, onClick: () => void decide(row, "reject") }, "驳回"),
-              ),
-            )),
+            primary.map(renderRow),
+            folded.length > 0
+              ? h("div", { style: { ...S.card, display: "flex", alignItems: "center", gap: 8 } },
+                  h(Dim, null, `助手侧疑点 · ${folded.length} 条（默认折叠，仍计入待审）`),
+                  h(Btn, { onClick: () => setShowLow((v) => !v) }, showLow ? "收起" : "展开"),
+                )
+              : null,
+            showLow ? folded.map(renderRow) : null,
           ),
         );
       }
@@ -763,7 +896,7 @@ window.__ModuleLoader__.load({
             ),
           ),
           h(StatusBar, { p }),
-          p.phase === "error" ? h(ErrorBanner, { error: p.error, onRetry: p.reload, tried: p.tried }) : null,
+          p.phase === "error" ? h(ErrorBanner, { error: p.error, onRetry: p.reload, tried: p.tried, diag: p.failedDiag }) : null,
           p.phase === "error" ? null : h("div", { role: "tablist", style: { ...S.row, gap: 4, flexWrap: "wrap" } },
             TABS.map((k) => h("button", {
               key: k,

@@ -2,6 +2,22 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## [0.4.0] - 2026-11-17
+
+### 新增
+- **注入计分改为「采纳回流」**：注入本身不再加分（原 `touch(0.5)`），改为下一轮回看助手文本/工具参数，命中才 `used_count+1 / adopted=1` 并参与排序；消除「最高 access_count 的条目 used_count=0、靠曝光自我强化」。
+- **注入尾部带状态行** `<memory_state active=… hits=… dropped=…/>`；空命中轮也说明「本轮无相关记忆（候选 N，全被阈值挡）」，「不记得」与「没查」可区分。
+- **后台维护统一为睡眠调度**：空闲 ≥30 分钟 + 夜间窗口 + 每夜调用上限；向量/抽取/维护/重放四作业可断点续跑（启用 `jobs` 表）。
+- **`/diag` 只读诊断端点**：库未打开也能挂上并报 `initError`，面板不再把「库坏了」误报成「插件未启用」。
+- **设置页可调项 22 → 49**：注入条数/阈值/字符、关联图、遗忘、融合权重、睡眠、重放等标量全部可点。
+- **决策/教训/技能三模式接通真实数据源**：`predicate` 推导 `mtype`、教训读 `error_ledger`、技能读 `skills-drafts/`；移除永远为空的 `node` 模式。
+
+### 修复
+- **长会话永久不再注入记忆**：注入配额的滑动窗口错误地以 `session_state` 的 `MAX(turn)` 为锚，而该表只在注入成功时写入；6 次配额用满后 `MAX(turn)` 不再前进，`sessionInjects()` 永远返回满额，之后每轮都被 `已达会话注入上限` 拦截（实测一个会话被拦 525 次）。现改为以**当前轮**为锚：窗口内限次，滑出后自动恢复。`sessionInjects` 保留无当前轮时的旧锚点回退。
+- `memory_health` 周报恒 0：`facts_added_7d` / `recall_miss_7d` 用 ISO 字符串与 INTEGER 毫秒比较，永远判不出「7 天内」。
+- `memory_store` 冲突提示指向已折叠的 `memory_review`，改为 `memory_admin action=review`。
+- 文档漂移：`docs/CONFIG.md` 默认值与 `DEFAULTS` 逐项对齐、`docs/UI.md` 标签页数、README 的 API 前缀、`docs/INSTALL.md` 卸载路径，`docs/PRIVACY.md` 补 `memory.log` 落盘项。
+
 ## [0.3.1] - 2026-11-11
 
 ### 修复

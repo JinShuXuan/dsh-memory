@@ -201,12 +201,27 @@ async function renderReview(main) {
   main.innerHTML = "";
   const items = await api("/pending");
   if (!items.length) { main.append(h("div", { class: "muted" }, "没有待审条目")); return; }
-  for (const p of items) {
-    main.append(h("div", { class: "item" },
+  // replay_suspicion 是疑点不是事实，approve 必然 NOT_A_FACT，只给驳回
+  const isSuspicion = (p) => String(p.candidate?.predicate || "") === "replay_suspicion" || p.reason === "replay_suspicion";
+  const row = (p) => {
+    const suspicion = isSuspicion(p);
+    const target = p.memory_id
+      ? " → 目标 " + String(p.memory_id).slice(-6) + (p.target_subject ? "（" + p.target_subject + "）" : "")
+      : "";
+    return h("div", { class: "item" },
       h("div", {}, String(p.candidate?.value || "").slice(0, 200)),
-      h("div", { class: "meta" }, p.reason + " · " + (p.candidate?.subject || "") + "/" + (p.candidate?.predicate || "")),
-      h("button", { onclick: async () => { await api("/approve", "POST", { id: p.id }); render(); } }, "通过"),
-      h("button", { onclick: async () => { await api("/reject", "POST", { id: p.id }); render(); } }, "驳回")));
+      h("div", { class: "meta" }, p.reason + " · " + (p.candidate?.subject || "") + "/" + (p.candidate?.predicate || "") + target),
+      suspicion ? null : h("button", { onclick: async () => { await api("/approve", "POST", { id: p.id }); render(); } }, "通过"),
+      h("button", { onclick: async () => { await api("/reject", "POST", { id: p.id }); render(); } }, "驳回"));
+  };
+  // 目标是助手事实的重放疑点属噪音：折叠成一行计数（仍计入待审），展开后逐条驳回
+  const folded = items.filter((p) => isSuspicion(p) && String(p.target_subject || "") === "assistant");
+  for (const p of items) if (!folded.includes(p)) main.append(row(p));
+  if (folded.length) {
+    const box = h("details", { class: "item" },
+      h("summary", { class: "muted" }, "助手侧疑点 · " + folded.length + " 条（默认折叠，仍计入待审）"));
+    for (const p of folded) box.append(row(p));
+    main.append(box);
   }
 }
 function renderMaintenance(main) {

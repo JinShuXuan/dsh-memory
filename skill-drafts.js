@@ -515,6 +515,36 @@ export function registerSkillDrafts(api = {}) {
         }
       },
     },
+    {
+      // 2026-11-13（S4）：草稿成熟度推进入口——此前 promote() 只有函数没有工具，success_count 永远是 0
+      name: "memory_skill_promote",
+      description:
+        "推进草稿成熟度：outcome=success 计一次成功（累计 3 次自动 active，之后会进常驻卡「已验证套路」），fail 计一次失败。target 可传文件名 / 标题 / 前缀。",
+      parameters: {
+        type: "object",
+        properties: {
+          target: { type: "string", description: "草稿文件名、标题或前缀" },
+          outcome: { type: "string", enum: ["success", "fail"], description: "本次使用结果" },
+        },
+        required: ["target", "outcome"],
+      },
+      output,
+      async execute(args) {
+        try {
+          const rec = promote(args?.target, args?.outcome, { root });
+          return JSON.stringify({
+            ok: true,
+            name: rec?.name ?? rec?.title,
+            status: rec?.status ?? rec?.effectiveStatus,
+            success_count: rec?.successCount ?? rec?.success_count,
+            fail_count: rec?.failCount ?? rec?.fail_count,
+          });
+        } catch (error) {
+          log("skill-promote failed:", msg(error));
+          return JSON.stringify({ ok: false, code: "SKILL_PROMOTE_FAILED", message: msg(error).slice(0, 120) });
+        }
+      },
+    },
   ];
 
   const registered = [];

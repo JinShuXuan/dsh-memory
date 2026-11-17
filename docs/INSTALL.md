@@ -128,7 +128,7 @@ Do these in **Settings → dsh-memory**. All three are optional in the sense tha
 
 **1. Pick the memory directory（选记忆库目录）**
 
-Open the **配置 / Settings** tab — it is the tab the panel opens on — and press **选择目录 / Choose directory**. A native folder picker opens; do not type a path. The current root is shown next to the button.
+Open the **配置 / Settings** tab — the panel opens on **概览 / Overview**, so click it first — and press **选择目录 / Choose directory**. A native folder picker opens; do not type a path. The current root is shown next to the button.
 
 - Leave it alone if `~/.dsh-memory` is fine (it usually is).
 - Change it when the home drive is small, synced to a cloud folder, or on a network share.
@@ -167,7 +167,7 @@ Full walkthrough of every tab: [UI.md](UI.md).
 dsh plugin --profile <profile> remove @jinshuxuan/dsh-memory
 ```
 
-Your data is untouched. Delete `~/.dsh-memory` only when you mean it — copy `global/facts/` first if you want to keep what was learned.
+Your data is untouched. Delete the directory that `root` in `config.json` points to — the default is `~/.dsh-memory` — only when you mean it; copy `global/facts/` first if you want to keep what was learned.
 
 ---
 

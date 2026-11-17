@@ -16,7 +16,7 @@ All state lives under the data root — `~/.dsh-memory` by default (`root` in co
 | `trash/` | Soft-deleted fact files, kept 30 days, then deleted | high |
 | `models/` | `Xenova/bge-small-zh-v1.5` ONNX weights | none |
 | `config.json` | Settings; **may contain an API key in plain text** | high if a key is there |
-| `memory.log`, `memory.log.1` | Runtime log: counts, ids, retrieval decisions, errors. Rotates at 5 MB, one old file kept | medium |
+| `memory.log`, `memory.log.1` | Runtime log: counts, ids, retrieval decisions, errors — **and the first 30 characters of each injected query in plain text** (written by pre-step; no encryption, no log-level switch). Rotates at 5 MB, one old file kept | **high** — plain text can reveal what you were working on |
 
 Two scopes share the root: `global` (cross-project) and one per workspace (`ws-xxxxxxxx`). Facts do not leak between scopes unless you search with the other scope selected.
 

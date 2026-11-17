@@ -4,13 +4,17 @@ import { execFile, spawn } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+// 2026-11-17（A5）：/diag 单一注册权——与 index.js 的常驻诊断端点共用同一个 claim 集合
+import { claimDiagPath, isDiagClaimed } from "./diag-claim.js";
+// 2026-11-17（A7）：技能/教训/决策三模式的真实数据源（mtype 列历史全空，见 mode-source.js 顶部说明）
+import { externalHits, memoryModeRows } from "./mode-source.js";
 
 // 宿主约定：插件用 ctx.webServer.register({kind:"exact", path, handler}) 挂载
 // 自己的同源 HTTP 路由，路由名由插件自定（对照 dsh-switchman 的 /api/dsh-switchman）。
 const API_PREFIX = "/api/dsh-memory";
 
 /** 挂载结果快照：/diag 会把它原样吐出来，面板据此显示真实状态。 */
-const MOUNT_STATE = { mounted: false, prefix: API_PREFIX, routes: 0, failures: [], at: null, reason: "尚未尝试挂载", trying: false };
+const MOUNT_STATE = { mounted: false, prefix: API_PREFIX, routes: 0, failures: [], skipped: [], at: null, reason: "尚未尝试挂载", trying: false };
 const IS_WIN = process.platform === "win32";
 
 /** 配置项清单：面板按这个顺序渲染，essentials 在最上面。 */
@@ -24,7 +28,14 @@ const CONFIG_SCHEMA = [
   { group: "常用", key: "hits", type: "number", label: "每轮注入条数", desc: "每轮最多注入几条记忆，越大越占上下文" },
   { group: "常用", key: "hitsChars", type: "number", label: "注入字符上限", desc: "注入文本的字符预算，超了截断" },
   { group: "常用", key: "sessionInjects", type: "number", label: "每会话注入次数", desc: "滑动窗口内最多注入几次，防止长会话反复注入" },
-  { group: "常用", key: "sessionInjectWindow", type: "number", label: "注入窗口（轮）", desc: "按最近多少轮统计注入次数，0 表示整会话累计" },
+  { group: "常用", key: "sessionInjectWindow", type: "number", label: "注入窗口（轮）", desc: "按最近多少轮统计注入次数（以当前轮为锚），0 表示整会话累计" },
+  // 2026-11-17（用户要求）：把调参时最常动的三档露到设置页，省得手改 config.json
+  { group: "常用", key: "hitMinRel", type: "number", label: "注入相关度下限", desc: "低于此值的命中不进注入，0 = 关闭过滤；调大「每轮注入条数」时应一起调高，否则弱相关会混进来" },
+  { group: "常用", key: "autoMaxPerTurn", type: "number", label: "单轮 auto 条数上限", desc: "自动抽出来的事实每轮最多带几条，其余丢弃；0 = 不限" },
+  { group: "常用", key: "rulesChars", type: "number", label: "常驻卡字符上限", desc: "每轮固定注入的能力声明 + 记忆自觉 + 硬约束 + 库画像的总字数上限" },
+  { group: "常用", key: "rules.max", type: "number", label: "硬约束条数上限", desc: "常驻卡里 L0 硬约束最多列几条，每条约 40 字" },
+  { group: "常用", key: "rules.enabled", type: "bool", label: "硬约束层开关", desc: "关掉后常驻卡不再固定带「已拍板的规矩」，只留命中注入" },
+  { group: "常用", key: "rules.charsEach", type: "number", label: "单条硬约束字数", desc: "每条硬约束截断到多少字，越小越省上下文" },
   { group: "进阶", key: "link.similarMin", type: "number", label: "连边相似度阈值", desc: "两条记忆向量相似到多少才建立关联" },
   { group: "进阶", key: "link.sameFactCos", type: "number", label: "改口判定阈值", desc: "同谓词两条相似到多少才算同一件事被改写并覆盖" },
   { group: "进阶", key: "decay.auto", type: "bool", label: "启动自动遗忘", desc: "每次启动距上次超过 24 小时就跑一次衰减扫描" },
@@ -33,6 +44,32 @@ const CONFIG_SCHEMA = [
   { group: "进阶", key: "abstract.auto", type: "bool", label: "自动归纳", desc: "开启后维护时自动重算过时的归纳" },
   { group: "进阶", key: "replay.auto", type: "bool", label: "自动重放旧对话", desc: "开启后每天回看旧对话补漏，会产生模型调用费用" },
   { group: "进阶", key: "budget.monthlyYuan", type: "number", label: "每月预算（元）", desc: "超过后自动退回纯本地规则，不再调模型" },
+  // 2026-11-17（用户要求：能自己调的都给个入口）——只放标量；数组/对象/密钥名这类由 config.json 手改
+  { group: "进阶", key: "budget.costPerCallYuan", type: "number", label: "单次调用估价（元）", desc: "预算扣减用的粗估单价，换成真实 token 计价后可比照调整" },
+  { group: "进阶", key: "link.enabled", type: "bool", label: "关联图总开关", desc: "关掉后不建边、不带邻居，注入只剩命中本身" },
+  { group: "进阶", key: "link.expandTop", type: "number", label: "注入带出邻居数", desc: "命中后额外带几条一跳邻居；0 = 不带" },
+  { group: "进阶", key: "decay.enabled", type: "bool", label: "遗忘机制总开关", desc: "关掉后不再降权/归档，所有记忆等权" },
+  { group: "进阶", key: "decay.archiveBelow", type: "number", label: "归档激活分阈值", desc: "激活分低于此值且久未访问才归档，默认 0.18" },
+  { group: "进阶", key: "decay.archivedFactor", type: "number", label: "归档记忆检索折扣", desc: "归档不等于删除，检索时乘这个系数，默认 0.5" },
+  { group: "进阶", key: "abstract.enabled", type: "bool", label: "归纳功能开关", desc: "关掉后不再产出 core 归纳，只能看原子事实" },
+  { group: "进阶", key: "abstract.minAtoms", type: "number", label: "归纳最少支撑条数", desc: "一个主题至少多少条事实才够格归纳" },
+  { group: "进阶", key: "replay.maxCalls", type: "number", label: "重放单批最多调用", desc: "每次重放允许的模型调用上限，直接决定花费" },
+  { group: "进阶", key: "replay.perRun", type: "number", label: "重放单批段数", desc: "每次最多回看多少段旧对话" },
+  { group: "高级", key: "fusion.enabled", type: "bool", label: "混合检索融合", desc: "关掉后退回 RRF 名次融合；开着用加权 BM25+向量+强度" },
+  { group: "高级", key: "fusion.wBm25", type: "number", label: "融合权重 BM25", desc: "字面匹配权重，默认 0.45" },
+  { group: "高级", key: "fusion.wVec", type: "number", label: "融合权重向量", desc: "语义相似权重，默认 0.35" },
+  { group: "高级", key: "fusion.wStrength", type: "number", label: "融合权重强度", desc: "来源可信度/强度权重，默认 0.2" },
+  { group: "高级", key: "fts.enabled", type: "bool", label: "FTS5 全文检索", desc: "关掉后走 LIKE 兜底，慢且只认字面" },
+  { group: "高级", key: "fts.dualColumn", type: "bool", label: "FTS 双列索引", desc: "seg+raw 双列，关掉退化为单列" },
+  { group: "高级", key: "recallWriteback.enabled", type: "bool", label: "注入即记使用", desc: "关掉后注入不再累加 activation，记忆不会因被引用而变强" },
+  { group: "高级", key: "recallWriteback.weight", type: "number", label: "使用回写权重", desc: "每次被引用给多少 activation，默认 0.5" },
+  { group: "高级", key: "sleep.enabled", type: "bool", label: "睡眠巩固开关", desc: "关掉后向量补齐/抽取/维护/重放都不在空闲时段跑" },
+  { group: "高级", key: "sleep.idleMin", type: "number", label: "空闲判定（分钟）", desc: "距最后一次活动超过这么多分钟才算空闲，默认 30" },
+  { group: "高级", key: "sleep.maxCallsPerNight", type: "number", label: "每夜作业上限", desc: "一夜最多跑几个后台作业，默认 8" },
+  { group: "高级", key: "extractor.maxFactsPerTurn", type: "number", label: "单轮最多抽几条", desc: "LLM 抽取每次最多写几条事实，默认 5" },
+  { group: "高级", key: "promote.enabled", type: "bool", label: "原子转场景", desc: "满足条数就归并成 scenario 层，当前实现基本空转，可关" },
+  { group: "高级", key: "promote.minAtoms", type: "number", label: "转场景最少条数", desc: "同主题至少多少条原子事实才归并" },
+  { group: "高级", key: "ui.lang", type: "select", options: ["auto", "zh-CN", "en"], label: "界面语言", desc: "auto 跟宿主语言" },
 ];
 
 function getPath(obj, key) {
@@ -118,7 +155,7 @@ function statsOf(store, root, config) {
   } catch {
     subjects = [];
   }
-  // modes 口径：按 memory.mtype 计数（fact/skill/lesson/decision/node…），未标 mtype 的记作 fact；
+  // modes 口径：按 memory.mtype 计数（fact/skill/lesson/decision…），未标 mtype 的记作 fact；
   // 另加入错误台账 error 一项（表不存在时为 0）。staged/archived 不在 modes 里，见 counts。
   const modes = {};
   try {
@@ -136,6 +173,31 @@ function statsOf(store, root, config) {
   } catch {
     /* ignore */
   }
+  // T1（状态可见）：注入配额。session_state 只在注入成功时写一行（index.js markInjected），
+  // 这里取「最近活跃会话」（MAX(turn) 最大者）当本会话的近似，并用它自己的最大轮次作窗口锚点，
+  // 与注入闸门 store.sessionInjects(session, turn) 完全同口径；表缺失时安静降级为 null。
+  let injectQuota = null;
+  try {
+    const latest = store.db
+      .prepare("SELECT session, MAX(turn) AS turn FROM session_state GROUP BY session ORDER BY turn DESC LIMIT 1")
+      .get();
+    if (latest?.session) {
+      const cap = Number(config?.sessionInjects) || 0;
+      const win = Number(config?.sessionInjectWindow) || 0;
+      const turn = Number(latest.turn) || 0;
+      const used = typeof store.sessionInjects === "function" ? Number(store.sessionInjects(String(latest.session), turn)) || 0 : 0;
+      injectQuota = {
+        session: String(latest.session),
+        turn,
+        used,
+        cap,
+        window: win,
+        remaining: cap > 0 ? Math.max(0, cap - used) : null,
+      };
+    }
+  } catch {
+    injectQuota = null;
+  }
   return {
     root,
     gate: config?.gate ?? "assist",
@@ -152,6 +214,7 @@ function statsOf(store, root, config) {
       trash,
     },
     budget,
+    injectQuota,
     llm: { enabled: Boolean(config?.extractor?.enabled) },
     subjects,
     modes,
@@ -224,13 +287,48 @@ function exportFacts(store, target) {
 const UI_HTML = join(dirname(fileURLToPath(import.meta.url)), "ui.html");
 const PKG_JSON = join(dirname(UI_HTML), "..", "package.json");
 
+/**
+ * 2026-11-17（A7）：skill/lesson/decision 的浏览行。
+ * memory 里按 mtype∪predicate 取，再并上外部源（台账教训行 / 草稿技能行），合并后统一排序分页——
+ * 外部源没有 scope/subject 维度，subject 过滤在合并后按字段做。
+ */
+function browseModeRows(store, kind, { q, subj, lim, off }) {
+  let rows = [];
+  try {
+    rows = memoryModeRows(store.db, kind, { query: q, onlyActive: true, limit: 500 });
+  } catch {
+    rows = [];
+  }
+  let ext = [];
+  try {
+    ext = externalHits(store.db, store.base ?? store.root, kind, { query: q, limit: 500 });
+  } catch {
+    ext = [];
+  }
+  let all = [...rows, ...ext];
+  if (subj) all = all.filter((r) => String(r.subject ?? "") === subj);
+  all.sort((a, b) => Number(b.created_at ?? 0) - Number(a.created_at ?? 0));
+  return {
+    mode: kind,
+    total: all.length,
+    limit: lim,
+    offset: off,
+    rows: all.slice(off, off + lim).map((r) => ({
+      ...r,
+      value: String(r.value ?? "").slice(0, 160),
+      short_id: `#${String(r.id).slice(-5)}`,
+    })),
+  };
+}
+
 /** 浏览用：把「模式」翻译成 SQL 条件。错误模式走台账表。 */
 function browseRows(store, { mode = "facts", query = "", subject = "", limit = 50, offset = 0 } = {}) {
   const lim = Math.max(1, Math.min(200, Number(limit) || 50));
   const off = Math.max(0, Number(offset) || 0);
   const q = String(query || "").trim();
   const subj = String(subject || "").trim();
-  const kind = mode === "error" ? "error" : ["facts", "all", "staged", "archive", "timeline", "skill", "lesson", "decision", "node"].includes(mode) ? mode : "facts";
+  // 2026-11-17（A7）：node 模式已删除（mtype 里永远没有 node，面板入口只留空页），未知模式回落 facts
+  const kind = mode === "error" ? "error" : ["facts", "all", "staged", "archive", "timeline", "skill", "lesson", "decision", "trash"].includes(mode) ? mode : "facts";
 
   if (kind === "error") {
     const where = [];
@@ -251,19 +349,23 @@ function browseRows(store, { mode = "facts", query = "", subject = "", limit = 5
     }
   }
 
-  const where = ["deleted_at IS NULL"];
+  // 2026-11-17（A7）：skill/lesson/decision 的真实数据源不是 memory.mtype 单列（mtype 历史全空），
+  // 改走 mode-source.js：predicate 兜底 + error_ledger（教训）+ skills-drafts（技能）。
+  if (["skill", "lesson", "decision"].includes(kind)) {
+    return browseModeRows(store, kind, { q, subj, lim, off });
+  }
+
+  // T1（回收站）：软删有两种口径——老版 remove() 只把 status 置 'deleted'，新版还写 deleted_at；
+  // trash 模式把两者都收进来，其余模式仍只认未删除行（deleted_at IS NULL）。
+  const where = kind === "trash" ? ["(deleted_at IS NOT NULL OR status = 'deleted')"] : ["deleted_at IS NULL"];
   const args = [];
-  if (kind === "staged") where.push("stage = 'staged'");
+  if (kind === "trash") {
+    /* 条件已由上面 where 初值限定 */
+  } else if (kind === "staged") where.push("stage = 'staged'");
   else if (kind === "archive") where.push("status = 'archived'");
   else if (kind === "timeline" || kind === "all") {
     /* 不限状态 */
   } else where.push("status = 'active'", "stage <> 'staged'");
-  // skill 复刻插件的 TYPES 口径：skill 同时包含 lesson
-  if (kind === "skill") where.push("mtype IN ('skill', 'lesson')");
-  else if (["lesson", "decision", "node"].includes(kind)) {
-    where.push("mtype = ?");
-    args.push(kind);
-  }
   if (subj) {
     where.push("subject = ?");
     args.push(subj);
@@ -276,7 +378,7 @@ function browseRows(store, { mode = "facts", query = "", subject = "", limit = 5
   const total = store.db.prepare(`SELECT COUNT(*) AS n FROM memory${w}`).get(...args)?.n ?? 0;
   const rows = store.db
     .prepare(
-      `SELECT id, subject, predicate, value, tags, status, scope, stage, mtype, layer, confidence, pinned, source_type, created_at, updated_at, last_access, access_count FROM memory${w} ORDER BY updated_at DESC, created_at DESC LIMIT ? OFFSET ?`,
+      `SELECT id, subject, predicate, value, tags, status, scope, stage, mtype, layer, confidence, pinned, source_type, created_at, updated_at, last_access, access_count, deleted_at FROM memory${w} ORDER BY updated_at DESC, created_at DESC LIMIT ? OFFSET ?`,
     )
     .all(...args, lim, off)
     .map((r) => ({ ...r, value: String(r.value ?? "").slice(0, 160), short_id: `#${String(r.id).slice(-5)}` }));
@@ -305,8 +407,15 @@ function redactLine(input) {
   return t.slice(0, 400);
 }
 
-function logTail(maxLines = 30) {
-  const candidates = [join(dirname(UI_HTML), "..", "memory.log"), join(dirname(UI_HTML), "..", "memory.log.1")];
+function logTail(maxLines = 30, root = "") {
+  // 2026-11-17（A5）：优先从真实 root 读 memory.log（旧实现只拼包目录，store 打开后 /diag 的
+  // logTail 常常是空的 → 面板「日志」页永远「没有日志可显示」）。root 为空时退回旧的包内候选。
+  const rootLog = root ? join(String(root), "memory.log") : null;
+  const candidates = [
+    ...(rootLog ? [rootLog, `${rootLog}.1`] : []),
+    join(dirname(UI_HTML), "..", "memory.log"),
+    join(dirname(UI_HTML), "..", "memory.log.1"),
+  ];
   for (const file of candidates) {
     try {
       if (!existsSync(file)) continue;
@@ -328,8 +437,12 @@ function logTail(maxLines = 30) {
   return [];
 }
 
-/** /diag 的数据：全部字段单独兜底，绝不因某张表缺失而抛错。 */
-function diagOf(store, api) {
+/**
+ * /diag 的数据：全部字段单独兜底，绝不因某张表缺失而抛错。
+ * 2026-11-17（A5）：导出给 index.js 的常驻诊断端点合并用——同一条 /api/dsh-memory/diag 只注册一次，
+ * 由 index.js 抢先 claim 时它会把本函数的字段并入自己的 payload（见 index.js diagPayload）。
+ */
+export function diagOf(store, api) {
   const one = (sql) => {
     try {
       return Number(store.db.prepare(sql).get()?.n ?? 0);
@@ -368,7 +481,7 @@ function diagOf(store, api) {
         return [];
       }
     })(),
-    logTail: logTail(30),
+    logTail: logTail(30, api?.root),
     client: { declared: true, slots: ["settings.section", "sidebar.pannellist"] },
   };
 }
@@ -408,6 +521,34 @@ export function attachService(ctx, store, api) {
       }
       return { ok: true, id: row.id, pinned: Boolean(flag) };
     },
+    // T1（staged 采纳）：暂存条（stage='staged'）不进注入池，面板一键改回 active。
+    // 与 memory_store 的 stage 口径一致（index.js 写入时 auto/inferred 默认 staged）。
+    stagedApprove: (id) => {
+      const key = String(id ?? "").trim();
+      if (!key) return { ok: false, code: "BAD_ARGS" };
+      const row = store.db
+        .prepare("SELECT id, stage FROM memory WHERE (id = ? OR id LIKE ?) AND deleted_at IS NULL")
+        .get(key, `%${key}%`);
+      if (!row) return { ok: false, code: "NOT_FOUND" };
+      store.db.prepare("UPDATE memory SET stage = 'active' WHERE id = ?").run(row.id);
+      try {
+        store.refreshCard?.(row.id);
+      } catch {
+        /* 卡片刷新失败不影响本体 */
+      }
+      return { ok: true, id: row.id, stage: "active", was: row.stage ?? null };
+    },
+    // T1（采纳全部高置信）：confidence 是 memory 表的 REAL 列（默认 1.0），阈值默认 0.9。
+    stagedApproveHigh: (minConfidence) => {
+      const raw = Number(minConfidence);
+      const min = Math.min(Math.max(Number.isFinite(raw) && raw > 0 ? raw : 0.9, 0), 1);
+      const where = "stage = 'staged' AND deleted_at IS NULL AND COALESCE(confidence, 1) >= ?";
+      // 先数后改：不同 SQLite 绑定对 run().changes 的支持不一致，计数用 COUNT 更稳。
+      const total = Number(store.db.prepare(`SELECT COUNT(*) AS n FROM memory WHERE ${where}`).get(min)?.n ?? 0);
+      if (total === 0) return { ok: true, updated: 0, minConfidence: min };
+      store.db.prepare(`UPDATE memory SET stage = 'active' WHERE ${where}`).run(min);
+      return { ok: true, updated: total, minConfidence: min };
+    },
     pending: () => {
       try {
         return store.listPending(50);
@@ -421,7 +562,22 @@ export function attachService(ctx, store, api) {
       if (store.remove) return store.remove({ idOrSuffix: id, reason: "ui" });
       return { ok: false, code: "UNSUPPORTED" };
     },
-    restore: (id) => (store.restore ? store.restore({ idOrSuffix: id }) : { ok: false, code: "UNSUPPORTED" }),
+    // T1（回收站恢复）：store.restore(idOrSuffix) 收字符串（index.js:2217；memory_restore 工具也按字符串调）。
+    // 旧写法传 { idOrSuffix } 会被 get() 当对象取成 "[object Object]"，恒 NOT_FOUND。
+    // 另外新版软删会写 deleted_at，恢复后必须置空，否则仍被所有 deleted_at IS NULL 的查询过滤掉。
+    restore: (id) => {
+      if (!store.restore) return { ok: false, code: "UNSUPPORTED" };
+      const r = store.restore(String(id ?? ""));
+      const target = r?.restored ?? r?.already ?? null;
+      if (target != null) {
+        try {
+          store.db.prepare("UPDATE memory SET deleted_at = NULL WHERE id = ?").run(target);
+        } catch {
+          /* 老库没有 deleted_at 列时不强求 */
+        }
+      }
+      return r;
+    },
     maintenance: (action) => {
       const a = String(action || "").toLowerCase();
       if (a === "rebuild") return { ok: true, action: a, ...store.reconcile() };
@@ -482,6 +638,9 @@ export function attachService(ctx, store, api) {
     ["/reject", "POST", (b) => service.reject(String(b?.id ?? ""))],
     ["/delete", "POST", (b) => service.softDelete(String(b?.id ?? ""))],
     ["/restore", "POST", (b) => service.restore(String(b?.id ?? ""))],
+    // T1：staged 采纳入口（单个 / 全部高置信）
+    ["/staged-approve", "POST", (b) => service.stagedApprove(String(b?.id ?? ""))],
+    ["/staged-approve-high", "POST", (b) => service.stagedApproveHigh(b?.minConfidence)],
     ["/maintenance", "POST", (b) => service.maintenance(b?.action)],
     ["/config", "GET", () => service.getConfig()],
     ["/config", "POST", (b) => service.setConfig(b)],
@@ -489,7 +648,7 @@ export function attachService(ctx, store, api) {
     ["/dialog/export", "POST", (b) => service.pickExportPath(b?.name)],
     ["/open", "POST", (b) => service.openFolder(b?.path)],
     ["/export", "POST", (b) => service.exportFacts(b?.path)],
-    ["/diag", "GET", () => service.diag()],
+    ["/diag", "GET", () => service.diag()], // 2026-11-17（A5）：path 是否真由本表注册，取决于 index.js 常驻端点有没有先 claim
     ["/browse", "POST", (b) => service.browse(b)],
     ["/pin", "POST", (b) => service.pin(b?.id, b?.pinned)],
   ];
@@ -542,6 +701,14 @@ export function attachService(ctx, store, api) {
     const ok = [];
     const failures = [];
     const put = (route) => {
+      // 2026-11-17（A5）：/diag 等已被 index.js 常驻端点 claim 的 path 不再重复注册
+      // （宿主同 path 二次注册会覆盖/抛错，见下方 byPath 注释）。单测里没有 index.js 抢先 claim，
+      // 这里照常注册，路由表仍然是自洽的。
+      if (isDiagClaimed(route.path)) {
+        MOUNT_STATE.skipped = [...(MOUNT_STATE.skipped ?? []), route.path];
+        return;
+      }
+      if (route.path === API_PREFIX + "/diag") claimDiagPath(route.path);
       try {
         const dispose = register(route);
         ok.push(route.path);

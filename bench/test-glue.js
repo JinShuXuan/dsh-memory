@@ -57,7 +57,7 @@ try {
     assert.deepEqual(res.defs.map((d) => d.name), ["memory_error", "memory_skill"]);
     assert.deepEqual(res.registered, ["memory_error", "memory_skill"]);
     assert.equal(registered.length, 2);
-    assert.equal(res.collected.length, 6, "应收集到 6 个原 def 但没有注册出去");
+    assert.equal(res.collected.length, 7, "应收集到 7 个原 def 但没有注册出去");
   });
 
   await check("未知 action 返回字符串、不抛", async () => {
@@ -101,9 +101,9 @@ try {
       assert.equal(d.output.schema.type, "string");
     }
     assert.deepEqual(props(errDef).sort(), ["action", "all", "cmd", "id", "lesson", "limit", "query", "root_cause", "symptom", "where_solution"].sort());
-    assert.deepEqual(props(skillDef).sort(), ["action", "description", "evidence", "limit", "pitfalls", "steps", "subject", "title", "verification"].sort());
+    assert.deepEqual(props(skillDef).sort(), ["action", "description", "evidence", "limit", "outcome", "pitfalls", "steps", "subject", "target", "title", "verification"].sort());
     assert.deepEqual(errDef.parameters.properties.action.enum, ["report", "search", "writeback"]);
-    assert.deepEqual(skillDef.parameters.properties.action.enum, ["draft", "list", "suggest"]);
+    assert.deepEqual(skillDef.parameters.properties.action.enum, ["draft", "list", "suggest", "promote"]);
   });
 
   await check("错误消息里列出可用 action", async () => {

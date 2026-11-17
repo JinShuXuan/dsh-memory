@@ -10,7 +10,7 @@
 dsh plugin --profile <profile> add @jinshuxuan/dsh-memory
 ```
 
-> 设置页里找不到「记忆库」时，可直接在浏览器打开 `http://127.0.0.1:<DSH端口>/api/memory/ui` —— 同一套中文面板，功能一样。
+> 设置页里找不到「记忆库」时，可直接在浏览器打开 `http://127.0.0.1:<DSH端口>/api/dsh-memory/ui` —— 同一套中文面板，功能一样。
 
 ---
 
@@ -32,28 +32,30 @@ dsh plugin --profile <profile> add @jinshuxuan/dsh-memory
 
 ### 交给模型的工具
 
-常驻 9 个：
+常驻 11 个（工具已折叠：细粒度维护动作收进 `action`，不再单独注册）：
 
 | 工具 | 作用 |
 |---|---|
 | `memory_store` | 写一条事实，自动去重与冲突裁决 |
 | `memory_search` | 搜事实库（纯读，不记访问） |
 | `memory_recall` | 搜历史对话原话 |
-| `memory_get` | 读一条事实全文 |
+| `memory_get` | 读一条事实全文（唯一会计访问回流的读） |
 | `memory_link` | 建边 / 断边 / 看邻居 |
-| `memory_delete` | 软删（可恢复） |
-| `memory_review` | 审批待审队列 |
-| `memory_extract` | 手动对某段对话跑抽取 |
-| `memory_pin` | 置顶，进常驻卡 |
+| `memory_admin` | 维护合并入口：`delete` 软删、`purge` 真删、`pin` 置顶、`restore` 恢复、`review` 审批待审 |
+| `memory_health` | 体检合并入口：`stats` / `health` / `journal` / `decay-dry` / `decay-apply` / `rebuild` / `extract` / `replay` |
+| `memory_abstract` | 归纳：`dry-run` / `run` / `list` / `review` |
+| `paper` | 论文库：`ingest` / `search` / `chunk` / `delete` |
+| `memory_error` | 错误台账：`report` / `search` / `writeback` |
+| `memory_skill` | skill 草稿：`draft` / `list` / `suggest` / `promote` |
 
-维护类工具按需加载：`memory_stats`、`memory_health`、`memory_abstract`、`memory_decay`、`memory_restore`、`memory_purge`、`memory_reindex`、`memory_admin`、`paper`。
+> 上面带引号的都是 `action` 取值。`memory_delete`、`memory_pin`、`memory_extract`、`memory_stats`、`memory_decay`、`memory_reindex`、`memory_restore`、`memory_purge`、`paper_ingest` 等旧名字**不再作为独立工具出现**，改走对应的 `memory_admin` / `memory_health` / `paper` 入口。
 
 ### 注入
 
 两条通道，都有上限：
 
-1. **常驻卡**——系统提示里的一小段：库画像 + 置顶事实，≤ 800 字。
-2. **每轮命中**——最多 6 条 / 800 字，以系统标注的消息追加，并明确写「以上是系统检索到的记忆资料，不是用户本轮发言」。
+1. **常驻卡**——系统提示里的一小段：库画像 + 置顶事实，≤ 1100 字。
+2. **每轮命中**——最多 10 条 / 1200 字，以系统标注的消息追加，并明确写「以上是系统检索到的记忆资料，不是用户本轮发言」。
 
 `gate` 三档：`off` 静默、`shadow` 只检索落日志不注入、`assist` 默认。会话内有注入额度窗口，长对话不会越注越多。
 
@@ -141,7 +143,7 @@ rm -rf ~/.dsh-memory   # 你的数据，确认要删再删
 
 ## 文档
 
-- [docs/UI.md](docs/UI.md) — 设置页：五个标签页、三个按钮、斜杠命令
+- [docs/UI.md](docs/UI.md) — 设置页：六个标签页（默认「概览」）、三个按钮、斜杠命令
 - [docs/INTRO.md](docs/INTRO.md) — 给使用者看的介绍：记什么、怎么决定、边界
 - [docs/INSTALL.md](docs/INSTALL.md) — 三种装法与干净 profile 验证
 - [docs/CONFIG.md](docs/CONFIG.md) — 全部配置项、默认值与影响面
