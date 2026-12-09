@@ -92,13 +92,14 @@
 | 键 | 类型 | 默认 | 说明（悬停同一句） | 影响面 |
 |---|---|---|---|---|
 | `gate` | `"off"` \| `"shadow"` \| `"assist"` | `"assist"` | 注入档位：off 关 / shadow 只看 / assist 注入 | 提示词形态；调参期用 `shadow` 最安全 |
-| `hits` | number | `10` | 每轮最多注入几条记忆卡片 | 条数越多，留给对话本身的空间越少 |
+| `hits` | number | `12` | 每轮最多注入几条记忆卡片 | 条数越多，留给对话本身的空间越少 |
 | `hitsChars` | number | `1200` | 每轮卡片合计字符上限 | 直接影响每轮 token 成本 |
 | `sessionInjects` | number | `20` | 一个窗口内最多注入几次 | 长会话会自然变安静 |
 | `sessionInjectWindow` | number | `40` | 额度按「最近 N 轮、以当前轮为锚」计算，0 为整会话 | 填 `0` 回到旧版「整会话累计」语义；窗口会真正滑动，用满后约 40 轮恢复 |
 | `rulesChars` | number | `1100` | 系统提示常驻卡的字符上限 | 常驻卡每步都重发，调大成本更高 |
-| `hitMinRel` | number | `0.12` | 注入侧相关度下限，低于它的命中不进 `<memory_hits>`；`0` 关闭该闸 | 调高更干净、漏召回更多；被挡掉的条数会记进空态行/日志 |
-| `autoMaxPerTurn` | number | `3` | 单轮最多带几条 `source_type=auto` 的命中；`0` 表示不限 | 防自动抽取的记忆刷屏，手写/用户明说的不受限 |
+| `hitMinRel` | number | `0.28` | 注入侧相关度下限，低于它的命中不进 `<memory_hits>`；`0` 关闭该闸 | 调高更干净、漏召回更多；被挡掉的条数会记进空态行/日志 |
+| `autoMaxPerTurn` | number | `2` | 单轮最多带几条 `source_type=auto` 的命中；`0` 表示不限 | 防自动抽取的记忆刷屏，手写/用户明说的不受限 |
+| `toolMinRel` | number | `0.22` | 工具侧（`memory_search`）相关度下限；与 `hitMinRel` 分开，便于单独调 | 调高工具更干净、漏召回更多 |
 
 常驻卡**每一步都会重发**，所以 `rulesChars` 的代价比 `hitsChars` 高：先动 `hits`，再动 `rulesChars`。
 
@@ -120,6 +121,13 @@
 | `expandHits` | number | `3` | 拿前几条命中去找邻居 | 种子越多越发散 |
 | `expandTop` | number | `2` | 每轮最多带出几条邻居 | 占注入名额，不占 `hits` 卡片名额 |
 | `expandChars` | number | `140` | 关联行的字符上限 | 每条一行，别设太大 |
+| `expandMinCos` | number | `0.35` | 关联邻居与查询的余弦底噪，低于此值的邻居不展开 | 调高更保守，防跑偏 |
+
+### `staged` — 草稿出口
+
+| 键 | 类型 | 默认 | 说明 | 影响面 |
+|---|---|---|---|---|
+| `ttlDays` | number | `30` | staged 草稿超过多少天自动归档（可恢复，不删）；`0` 关闭 | 防待审队列越积越多 |
 
 ### `decay` — 遗忘（可逆）
 
@@ -229,9 +237,12 @@ prot  = pinned ? 1 : (user_explicit ? 0.9 : 0)
 | 键 | 类型 | 默认 | 说明 | 影响面 |
 |---|---|---|---|---|
 | `enabled` | boolean | `true` | 打开 BM25 ∪ 向量 的加权融合；关掉退回 RRF 排序 | 关掉后排序更「平均」，语义命中不占便宜 |
-| `wBm25` | number | `0.45` | BM25 分数权重 | 三项权重一起调，建议和为 1 |
-| `wVec` | number | `0.35` | 向量余弦权重 | 没装向量模型时该项自然失效 |
-| `wStrength` | number | `0.2` | 新鲜度 + 访问频次（含采纳回流）权重 | 调大更偏向常用/新记忆 |
+| `wBm25` | number | `0.35` | BM25 分数权重 | 三项权重一起调，建议和为 1 |
+| `wVec` | number | `0.55` | 向量余弦权重 | 没装向量模型时该项自然失效 |
+| `wStrength` | number | `0.1` | 新鲜度 + 访问频次（含采纳回流）权重 | 调大更偏向常用/新记忆 |
+| `bmScale` | number | `28` | BM25 饱和速度（越大越快压平长文命中） | 与回归集一起调 |
+| `vecBase` | number | `0.4` | cos 映射到 0-1 的基线 | 影响语义路整体高低 |
+| `vecSpan` | number | `0.45` | cos 映射的跨度 | 与 `vecBase` 共同决定分的区分度 |
 
 ### `recallWriteback` — 读取回流
 
@@ -260,6 +271,7 @@ prot  = pinned ? 1 : (user_explicit ? 0.9 : 0)
 | `DSH_MEMORY_MODEL_DIR` | 向量模型所在目录（无对应配置键） |
 | `DSH_MEMORY_NO_DOWNLOAD=1` | 禁止下载模型，纯 FTS 运行 |
 | `DSH_MEMORY_API_KEY` | 模型服务密钥，优先级最高 |
+| `DSH_MEMORY_API_TOKEN` | 面板 API 令牌；设置后，**无 Origin** 的本地调用必须带 `x-dsh-memory-token`（同源浏览器面板不受影响） |
 | `DSH_MEMORY_ADOPT_OVERLAP` | 采纳文本兜底阈值（0~1，默认 `0.35`）：助手没带 `#id` 但复述了记忆 value 的关键片段，重合率达到它也算采纳；设 `1` 关掉兜底、只认 id |
 
 另：`extractor.apiKeyEnv` 可以指定一个变量名，从那里读密钥。
@@ -268,7 +280,7 @@ prot  = pinned ? 1 : (user_explicit ? 0.9 : 0)
 
 1. `DSH_MEMORY_API_KEY`
 2. `extractor.apiKeyEnv` 指向的环境变量
-3. `extractor.apiKey`（文件内明文）
+3. `extractor.apiKey`（文件内明文，**仅兼容旧配置**；面板已不再写入，建议清空）
 
 界面与日志只显示掩码（`sk-…abcd`）。
 

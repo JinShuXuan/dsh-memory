@@ -387,6 +387,51 @@ try {
     A.equal(again.ok, true);
     A.equal(again.count, 1);
   });
+
+  // ---------- 2026-12-09（P1）：未诊断行 ----------
+  await okAsync("未诊断行：可入库但标 undiagnosed，不参与写回", async () => {
+    const dbD = mkDb("diagnosis");
+    const LD = createErrorLedger({ db: dbD, log: () => {} });
+    const r = await LD.report({ cmd: "cua click", symptom: "目标窗口不可见" });
+    A.equal(r.ok, true);
+    A.equal(r.needsDiagnosis, true);
+    A.match(String(r.message), /缺 root_cause/);
+    const st = rows(dbD, "SELECT status, applied FROM error_ledger WHERE id = ?", [r.id])[0];
+    A.equal(st.status, "undiagnosed");
+    const one = await LD.writeback({ id: r.id });
+    A.equal(one.done, 0);
+    A.equal(one.results[0].reason, "needs_diagnosis");
+    const all = await LD.writeback({ all: 1 });
+    A.equal(all.done, 0);
+    A.equal(rows(dbD, "SELECT applied FROM error_ledger WHERE id = ?", [r.id])[0].applied, 0);
+  });
+
+  await okAsync("先报后补根因：同 cmd 升级为 active 且可写回，不新增行", async () => {
+    const dbD2 = mkDb("diagnosis2");
+    const LD2 = createErrorLedger({
+      db: dbD2,
+      log: () => {},
+      dataDir: dir,
+      factsDir: join(dir, "global", "facts-diagnosis2"),
+    });
+    const first = await LD2.report({ cmd: "cua click", symptom: "目标窗口被遮挡" });
+    A.equal(first.needsDiagnosis, true);
+    const second = await LD2.report({
+      cmd: "cua click",
+      symptom: "目标窗口被遮挡",
+      root_cause: "没先 activate 目标窗口就点坐标",
+      lesson: "点击前先取可访问树或截图确认窗口在前",
+    });
+    A.equal(second.deduped, true);
+    A.equal(second.id, first.id);
+    A.equal(second.needsDiagnosis, false);
+    A.equal(rows(dbD2, "SELECT COUNT(*) AS n FROM error_ledger")[0].n, 1);
+    const st = rows(dbD2, "SELECT status, root_cause FROM error_ledger WHERE id = ?", [first.id])[0];
+    A.equal(st.status, "active");
+    A.ok(String(st.root_cause).includes("activate"));
+    const wb = await LD2.writeback({ id: first.id });
+    A.equal(wb.done, 1);
+  });
 } finally {
   for (const f of rmLater) {
     try {

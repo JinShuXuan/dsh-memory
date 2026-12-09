@@ -8,6 +8,8 @@ import { fileURLToPath } from "node:url";
 import { claimDiagPath, isDiagClaimed } from "./diag-claim.js";
 // 2026-11-17（A7）：技能/教训/决策三模式的真实数据源（mtype 列历史全空，见 mode-source.js 顶部说明）
 import { externalHits, memoryModeRows } from "./mode-source.js";
+// 2026-12-09（面板）：skill 草稿的成熟度/成功率要能直接看，复用现成读写层，不在服务端重实现
+import { listDrafts } from "../skill-drafts.js";
 
 // 宿主约定：插件用 ctx.webServer.register({kind:"exact", path, handler}) 挂载
 // 自己的同源 HTTP 路由，路由名由插件自定（对照 dsh-switchman 的 /api/dsh-switchman）。
@@ -21,7 +23,8 @@ const IS_WIN = process.platform === "win32";
 const CONFIG_SCHEMA = [
   { group: "先改这几项", key: "root", type: "dir", label: "记忆库路径", desc: "记忆、索引、日志都放这里；改完需重启 DSH" },
   { group: "先改这几项", key: "extractor.enabled", type: "bool", label: "LLM 自动抽取", desc: "开启后用模型从对话抽事实；默认关，只用规则，零花费" },
-  { group: "先改这几项", key: "extractor.apiKey", type: "secret", label: "API Key", desc: "填了才能调模型；也可用环境变量 DSH_MEMORY_API_KEY" },
+  { group: "先改这几项", key: "extractor.apiKey", type: "secret", label: "API Key", desc: "可在此直接填：明文存 config.json（0600）；更推荐环境变量 DSH_MEMORY_API_KEY（设了优先用环境变量）" },
+  { group: "先改这几项", key: "extractor.apiKeyEnv", type: "text", label: "Key 环境变量名", desc: "例如 DSH_MEMORY_API_KEY_ALT；留空则用 DSH_MEMORY_API_KEY" },
   { group: "先改这几项", key: "extractor.baseURL", type: "text", label: "接口地址", desc: "OpenAI 兼容的 /v1 地址，例如 https://api.deepseek.com/v1" },
   { group: "先改这几项", key: "extractor.model", type: "text", label: "模型名", desc: "例如 deepseek-chat；留空则不会抽取" },
   { group: "常用", key: "gate", type: "select", options: ["off", "shadow", "assist"], label: "注入闸门", desc: "assist 命中就注入；shadow 只记日志不注入；off 关闭注入" },
@@ -32,6 +35,7 @@ const CONFIG_SCHEMA = [
   // 2026-11-17（用户要求）：把调参时最常动的三档露到设置页，省得手改 config.json
   { group: "常用", key: "hitMinRel", type: "number", label: "注入相关度下限", desc: "低于此值的命中不进注入，0 = 关闭过滤；调大「每轮注入条数」时应一起调高，否则弱相关会混进来" },
   { group: "常用", key: "autoMaxPerTurn", type: "number", label: "单轮 auto 条数上限", desc: "自动抽出来的事实每轮最多带几条，其余丢弃；0 = 不限" },
+  { group: "常用", key: "toolMinRel", type: "number", label: "工具检索相关度下限", desc: "memory_search 低于此值的命中不返回；与注入下限分开调" },
   { group: "常用", key: "rulesChars", type: "number", label: "常驻卡字符上限", desc: "每轮固定注入的能力声明 + 记忆自觉 + 硬约束 + 库画像的总字数上限" },
   { group: "常用", key: "rules.max", type: "number", label: "硬约束条数上限", desc: "常驻卡里 L0 硬约束最多列几条，每条约 40 字" },
   { group: "常用", key: "rules.enabled", type: "bool", label: "硬约束层开关", desc: "关掉后常驻卡不再固定带「已拍板的规矩」，只留命中注入" },
@@ -56,9 +60,12 @@ const CONFIG_SCHEMA = [
   { group: "进阶", key: "replay.maxCalls", type: "number", label: "重放单批最多调用", desc: "每次重放允许的模型调用上限，直接决定花费" },
   { group: "进阶", key: "replay.perRun", type: "number", label: "重放单批段数", desc: "每次最多回看多少段旧对话" },
   { group: "高级", key: "fusion.enabled", type: "bool", label: "混合检索融合", desc: "关掉后退回 RRF 名次融合；开着用加权 BM25+向量+强度" },
-  { group: "高级", key: "fusion.wBm25", type: "number", label: "融合权重 BM25", desc: "字面匹配权重，默认 0.45" },
-  { group: "高级", key: "fusion.wVec", type: "number", label: "融合权重向量", desc: "语义相似权重，默认 0.35" },
-  { group: "高级", key: "fusion.wStrength", type: "number", label: "融合权重强度", desc: "来源可信度/强度权重，默认 0.2" },
+  { group: "高级", key: "fusion.wBm25", type: "number", label: "融合权重 BM25", desc: "字面匹配权重，默认 0.35" },
+  { group: "高级", key: "fusion.wVec", type: "number", label: "融合权重向量", desc: "语义相似权重，默认 0.55" },
+  { group: "高级", key: "fusion.wStrength", type: "number", label: "融合权重强度", desc: "新鲜度 + 访问频次权重，默认 0.1" },
+  { group: "高级", key: "fusion.bmScale", type: "number", label: "BM25 饱和速度", desc: "越大越快压平长文命中，默认 28" },
+  { group: "高级", key: "fusion.vecBase", type: "number", label: "cos 映射基线", desc: "cos 映射到 0-1 的基线，默认 0.4" },
+  { group: "高级", key: "fusion.vecSpan", type: "number", label: "cos 映射跨度", desc: "cos 映射的跨度，默认 0.45" },
   { group: "高级", key: "fts.enabled", type: "bool", label: "FTS5 全文检索", desc: "关掉后走 LIKE 兜底，慢且只认字面" },
   { group: "高级", key: "fts.dualColumn", type: "bool", label: "FTS 双列索引", desc: "seg+raw 双列，关掉退化为单列" },
   { group: "高级", key: "recallWriteback.enabled", type: "bool", label: "注入即记使用", desc: "关掉后注入不再累加 activation，记忆不会因被引用而变强" },
@@ -66,6 +73,7 @@ const CONFIG_SCHEMA = [
   { group: "高级", key: "sleep.enabled", type: "bool", label: "睡眠巩固开关", desc: "关掉后向量补齐/抽取/维护/重放都不在空闲时段跑" },
   { group: "高级", key: "sleep.idleMin", type: "number", label: "空闲判定（分钟）", desc: "距最后一次活动超过这么多分钟才算空闲，默认 30" },
   { group: "高级", key: "sleep.maxCallsPerNight", type: "number", label: "每夜作业上限", desc: "一夜最多跑几个后台作业，默认 8" },
+  { group: "高级", key: "staged.ttlDays", type: "number", label: "staged 自动归档天数", desc: "草稿超过多少天自动归档（可恢复）；0 关闭" },
   { group: "高级", key: "extractor.maxFactsPerTurn", type: "number", label: "单轮最多抽几条", desc: "LLM 抽取每次最多写几条事实，默认 5" },
   { group: "高级", key: "promote.enabled", type: "bool", label: "原子转场景", desc: "满足条数就归并成 scenario 层，当前实现基本空转，可关" },
   { group: "高级", key: "promote.minAtoms", type: "number", label: "转场景最少条数", desc: "同主题至少多少条原子事实才归并" },
@@ -198,6 +206,12 @@ function statsOf(store, root, config) {
   } catch {
     injectQuota = null;
   }
+  const ex = config?.extractor ?? {};
+  const security = {
+    plaintextKey: Boolean(ex.apiKey && !ex.apiKeyEnv),
+    apiTokenEnabled: Boolean(process.env.DSH_MEMORY_API_TOKEN),
+    apiKeyConfigured: Boolean(process.env.DSH_MEMORY_API_KEY || (ex.apiKeyEnv ? process.env[ex.apiKeyEnv] : "") || ex.apiKey),
+  };
   return {
     root,
     gate: config?.gate ?? "assist",
@@ -214,8 +228,76 @@ function statsOf(store, root, config) {
       trash,
     },
     budget,
+    security,
     injectQuota,
     llm: { enabled: Boolean(config?.extractor?.enabled) },
+    subjects,
+    modes,
+  };
+}
+
+/**
+ * 2026-12-09：数据源总览——给面板「数据源」页用。
+ * 分块返回（sources / errors / skills / subjects / modes / injectQuota），任一查询失败只损失该块。
+ */
+function overviewOf(store, root, config) {
+  const all = (sql) => {
+    try {
+      return store.db.prepare(sql).all();
+    } catch {
+      return [];
+    }
+  };
+  const n = (sql) => Number(all(sql)[0]?.n ?? 0);
+  const sources = [
+    { key: "facts", label: "事实", desc: "原子记忆，注入的来源", count: n("SELECT COUNT(*) AS n FROM memory WHERE deleted_at IS NULL") },
+    { key: "active", label: "活跃", desc: "status=active，可被注入", count: n("SELECT COUNT(*) AS n FROM memory WHERE deleted_at IS NULL AND status = 'active'") },
+    { key: "episodes", label: "对话片段", desc: "原话检索（memory_recall）", count: n("SELECT COUNT(*) AS n FROM episode") },
+    { key: "abstracts", label: "归纳", desc: "跨条抽象，predicate=abstract", count: n("SELECT COUNT(*) AS n FROM memory WHERE deleted_at IS NULL AND predicate = 'abstract'") },
+    { key: "staged", label: "待审", desc: "自动抽取待确认", count: n("SELECT COUNT(*) AS n FROM memory WHERE deleted_at IS NULL AND status = 'staged'") },
+    { key: "vectors", label: "向量", desc: "memory_vec 行数", count: n("SELECT COUNT(*) AS n FROM memory_vec") },
+    { key: "links", label: "关联", desc: "memory_link 边数", count: n("SELECT COUNT(*) AS n FROM memory_link") },
+    { key: "errors", label: "错误台账", desc: "memory_error 记录", count: n("SELECT COUNT(*) AS n FROM error_ledger") },
+  ];
+  const errTotal = n("SELECT COUNT(*) AS n FROM error_ledger WHERE COALESCE(status, 'active') <> 'deleted'");
+  const errDiagnosed = n(
+    "SELECT COUNT(*) AS n FROM error_ledger WHERE COALESCE(status, 'active') <> 'deleted' AND ((root_cause IS NOT NULL AND root_cause <> '') OR (lesson IS NOT NULL AND lesson <> ''))",
+  );
+  const errTop = all(
+    "SELECT id, hits, COALESCE(NULLIF(cmd, ''), symptom) AS what, lesson, root_cause, status FROM error_ledger WHERE COALESCE(status, 'active') <> 'deleted' ORDER BY hits DESC, id DESC LIMIT 10",
+  ).map((r) => ({
+    id: Number(r.id),
+    hits: Number(r.hits ?? 0),
+    what: String(r.what ?? "").slice(0, 80),
+    lesson: String(r.lesson ?? "").slice(0, 80),
+    undiagnosed: !String(r.root_cause ?? "").trim() && !String(r.lesson ?? "").trim(),
+  }));
+  let skills = [];
+  try {
+    skills = listDrafts({ root }).map((d) => ({
+      title: String(d.title ?? d.name ?? d.file ?? "").slice(0, 60),
+      status: String(d.status ?? ""),
+      ok: Number(d.successCount ?? d.ok ?? 0),
+      fail: Number(d.failCount ?? d.fail ?? 0),
+    }));
+  } catch {
+    skills = [];
+  }
+  const subjects = all(
+    "SELECT subject, COUNT(*) AS n FROM memory WHERE deleted_at IS NULL AND subject IS NOT NULL AND subject <> '' GROUP BY subject ORDER BY n DESC LIMIT 12",
+  ).map((r) => ({ subject: String(r.subject), count: Number(r.n ?? 0) }));
+  const modes = {};
+  for (const r of all("SELECT COALESCE(NULLIF(LOWER(mtype), ''), 'fact') AS k, COUNT(*) AS n FROM memory WHERE deleted_at IS NULL GROUP BY k")) {
+    modes[String(r.k)] = Number(r.n ?? 0);
+  }
+  return {
+    ok: true,
+    at: new Date().toISOString(),
+    root,
+    gate: config?.gate ?? "assist",
+    sources,
+    errors: { total: errTotal, diagnosed: errDiagnosed, undiagnosed: Math.max(0, errTotal - errDiagnosed), top: errTop },
+    skills: { count: skills.length, items: skills.slice(0, 20) },
     subjects,
     modes,
   };
@@ -268,6 +350,18 @@ function openFolder(path) {
     const child = spawn("explorer.exe", [target], { detached: true, stdio: "ignore", windowsHide: false });
     child.unref();
     return { ok: true, path: target };
+  } catch (error) {
+    return { ok: false, message: String(error?.message ?? error) };
+  }
+}
+
+function openEnvDialog() {
+  if (!IS_WIN) return { ok: false, code: "UNSUPPORTED" };
+  try {
+    const sysRoot = process.env.SystemRoot || process.env.windir || "C:\\Windows";
+    const child = spawn(join(sysRoot, "System32", "rundll32.exe"), ["sysdm.cpl,EditEnvironmentVariables"], { detached: true, stdio: "ignore", windowsHide: false });
+    child.unref();
+    return { ok: true, hint: "用户变量 → 新建 → DSH_MEMORY_API_KEY → 值粘贴 Key → 确定，然后重启 DSH" };
   } catch (error) {
     return { ok: false, message: String(error?.message ?? error) };
   }
@@ -504,6 +598,7 @@ export function attachService(ctx, store, api) {
 
   const service = {
     stats: () => statsOf(store, api.root, api.loadConfig()),
+    overview: () => overviewOf(store, api.root, api.loadConfig()),
     list: (opts) => pageRows(store, opts),
     diag: () => diagOf(store, api),
     browse: (opts) => browseRows(store, opts ?? {}),
@@ -580,6 +675,8 @@ export function attachService(ctx, store, api) {
     },
     maintenance: (action) => {
       const a = String(action || "").toLowerCase();
+      if (a === "rebuild-dry") return { ok: true, action: a, plan: store.indexStats() };
+      if (a === "decay-dry") return { ok: true, action: a, counts: store.decaySweep({ dryRun: true }).counts };
       if (a === "rebuild") return { ok: true, action: a, ...store.reconcile() };
       if (a === "decay") return { ok: true, action: a, counts: store.decaySweep({ dryRun: false }).counts };
       if (a === "cleantrash") return { ok: true, action: a, removed: store.cleanTrash(30) };
@@ -590,9 +687,22 @@ export function attachService(ctx, store, api) {
       const cfg = api.loadConfig();
       const masked = JSON.parse(JSON.stringify(cfg));
       if (masked?.extractor?.apiKey) masked.extractor.apiKey = api.maskKey?.(masked.extractor.apiKey) ?? "…";
-      return { config: masked, schema: CONFIG_SCHEMA };
+      const keyInfo = api?.resolveApiKey?.() || { key: "", source: null };
+      return {
+        config: masked,
+        schema: CONFIG_SCHEMA,
+        security: {
+          plaintextKey: Boolean(cfg.extractor?.apiKey && !cfg.extractor?.apiKeyEnv),
+          apiTokenEnabled: Boolean(process.env.DSH_MEMORY_API_TOKEN),
+          apiKeyConfigured: Boolean(keyInfo.key),
+          apiKeySource: keyInfo.source || null,
+        },
+      };
     },
     setConfig: (patch) => {
+      // 2026-11-19：面板可填 Key（明文存 config.json，0600）；取用优先级仍是 环境变量 → apiKeyEnv → config.json
+      const rawKey = getPath(patch ?? {}, "extractor.apiKey");
+      const writingKey = rawKey !== undefined && String(rawKey) !== "" && !isMaskedSecret({ key: "extractor.apiKey", type: "secret" }, rawKey);
       const next = {};
       // 客户端把 GET 得到的掩码原样回传时跳过该字段，避免把真 key 覆盖成 sk-…abcd
       const skipped = [];
@@ -608,7 +718,7 @@ export function attachService(ctx, store, api) {
       const saved = api.saveConfig(next);
       const masked = JSON.parse(JSON.stringify(saved));
       if (masked?.extractor?.apiKey) masked.extractor.apiKey = api.maskKey?.(masked.extractor.apiKey) ?? "…";
-      return { config: masked, schema: CONFIG_SCHEMA, skipped, restartRequired: Object.keys(next).includes("root") };
+      return { config: masked, schema: CONFIG_SCHEMA, skipped, plaintextKeyWritten: Boolean(writingKey), restartRequired: Object.keys(next).includes("root") };
     },
     pickDirectory: () => pickDirectory(),
     pickExportPath: (name) => pickSavePath(name),
@@ -632,6 +742,7 @@ export function attachService(ctx, store, api) {
 
   const routes = [
     ["/stats", "GET", () => service.stats()],
+    ["/overview", "GET", () => service.overview()],
     ["/list", "POST", (b) => service.list(b)],
     ["/pending", "GET", () => service.pending()],
     ["/approve", "POST", (b) => service.approve(String(b?.id ?? ""))],
@@ -647,6 +758,7 @@ export function attachService(ctx, store, api) {
     ["/dialog/dir", "POST", () => service.pickDirectory()],
     ["/dialog/export", "POST", (b) => service.pickExportPath(b?.name)],
     ["/open", "POST", (b) => service.openFolder(b?.path)],
+    ["/open-env", "POST", () => openEnvDialog()],
     ["/export", "POST", (b) => service.exportFacts(b?.path)],
     ["/diag", "GET", () => service.diag()], // 2026-11-17（A5）：path 是否真由本表注册，取决于 index.js 常驻端点有没有先 claim
     ["/browse", "POST", (b) => service.browse(b)],
@@ -768,6 +880,41 @@ export function attachService(ctx, store, api) {
               return;
             }
             const body = req.method === "POST" ? await readJsonBody(req) : {};
+            // 2026-11-19（second batch）：同源校验——浏览器跨站请求带 Origin 时必须与 Host 一致；
+            // curl/测试无 Origin 时放行，避免把本地只读工具链一起挡掉。
+            const origin = String(req.headers?.origin ?? "");
+            if (origin) {
+              let same = false;
+              try {
+                // 只比 hostname，忽略端口：面板/反代常见 5173 → 1234 的跨端口同源部署。
+                same = new URL(origin).hostname === new URL(`http://${req.headers?.host ?? ""}`).hostname;
+              } catch {
+                same = false;
+              }
+              if (!same) {
+                sendJson(res, 403, { ok: false, code: "BAD_ORIGIN" });
+                return;
+              }
+            }
+            // 2026-11-19（security batch）：可选 token——设了 DSH_MEMORY_API_TOKEN 后，
+            // 无 Origin 的本地调用必须带 x-dsh-memory-token；但同源面板（带 x-dsh-memory-panel
+            // 或浏览器 Sec-Fetch-Site/Referer）放行，避免把设置页自己 401 掉。
+            const token = String(process.env.DSH_MEMORY_API_TOKEN ?? "");
+            const panel = String(req.headers?.["x-dsh-memory-panel"] ?? "");
+            const site = String(req.headers?.["sec-fetch-site"] ?? "");
+            const referer = String(req.headers?.referer ?? "");
+            let sameBrowser = site === "same-origin" || site === "none";
+            try {
+              if (referer) {
+                sameBrowser = sameBrowser || new URL(referer).hostname === new URL(`http://${req.headers?.host ?? ""}`).hostname;
+              }
+            } catch {
+              /* 非法 Referer 不当作同源 */
+            }
+            if (token && !origin && panel !== "1" && !sameBrowser && String(req.headers?.["x-dsh-memory-token"] ?? "") !== token) {
+              sendJson(res, 401, { ok: false, code: "BAD_TOKEN" });
+              return;
+            }
             const data = await run(body);
             // 业务失败也用 200 返：前端按 {ok, code} 判；只有异常才是 500。
             sendJson(res, 200, { ok: !(data && data.ok === false), data });

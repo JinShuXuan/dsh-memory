@@ -135,8 +135,10 @@ export async function mergeMemoryTools(api = {}) {
           `做法：${oneLine(fields.lesson)}`,
         ].filter((s) => s.slice(s.indexOf("：") + 1).trim().length > 4);
         // 2026-11-13（S4）：自动上报通常没填根因/做法；同一签名复现 ≥3 次也起草，标明待补，避免链条空转
+        // 2026-12-09（P2）：但连根因/做法都没有实质内容时不再硬造草稿——之前产出的 5 份全是截断 cmd 的空壳
         if (steps.length < 3) {
           if (hits < 3 || symptom.length < 8) return;
+          if (`${oneLine(fields.root_cause)}${oneLine(fields.lesson)}`.trim().length < 8) return;
           steps.push("根因：待补（下次复现时用 memory_error report 补 root_cause）");
           steps.push("做法：待补（确认后写 lesson，下次开工预检就会带出来）");
         }

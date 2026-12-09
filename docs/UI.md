@@ -15,9 +15,10 @@
 | 区块 | 能做什么 | 说明 |
 |---|---|---|
 | **记忆库路径** | 显示当前 `<root>`；按钮：**选择目录** / **打开目录** | 路径只读展示，不提供输入框——避免手打路径出错 |
-| **先改这几项** | `extractor.enabled`、`apiKey`、`baseURL`、`model`（`root` 见上一行） | 默认关抽取（零花费）；开抽取这四项缺一不发请求 |
+| **先改这几项** | `extractor.enabled`、`apiKey`（可直接填，保存后写 config.json 0600，回显掩码）、`baseURL`、`model`（`root` 见上一行） | 默认关抽取（零花费）；Key 优先取环境变量 `DSH_MEMORY_API_KEY`（或 `extractor.apiKeyEnv` 指定的变量），其次 config.json；开抽取时地址/模型/key 缺一发不出请求 |
 | **常用** | `gate`、`hits`、`hitsChars`、`sessionInjects`、`sessionInjectWindow` | 控制"注入多少"，不确定就保持默认 |
-| **进阶** | `link.similarMin`、`link.sameFactCos`、`decay.auto`/`tauDays`/`archiveDays`、`abstract.auto`、`replay.auto`、`budget.monthlyYuan` | 改之前先看 CONFIG.md 对应那句说明；没列在页面上的键手改文件 |
+| **进阶** | `link.similarMin`、`link.sameFactCos`、`decay.auto`/`tauDays`/`archiveDays`、`abstract.auto`、`replay.auto`、`staged.ttlDays`、`budget.monthlyYuan` | 改之前先看 CONFIG.md 对应那句说明；没列在页面上的键手改文件 |
+| **安全** | Key 状态、旧明文检查、API token；「打开环境变量设置」按钮直接弹出 Windows「环境变量」窗口（`POST /open-env`），不用自己找入口 | 明文 Key 建议清空；token 启用后无 Origin 调用需 `x-dsh-memory-token` |
 
 每项 label 后面有一个 **ⓘ**：鼠标悬停显示一句中文说明，和 CONFIG.md 表里那句话同源（也来自 service 的配置描述），不用来回切文档。
 

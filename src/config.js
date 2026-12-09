@@ -12,13 +12,15 @@ export const DEFAULTS = {
   gate: "assist", // off | shadow | assist
   // 2026-11-13（S1/S2，用户要求多注入 + 降噪）：hits 6→10、hitsChars 800→1200、
   // sessionInjects 6→20、rulesChars 800→1000；新增注入侧相关性下限与 auto 类单轮上限。
-  hits: 10,
+  // 2026-11-19（降噪后）：hits 是**上限**不是下限，阈值挡完噪声后放宽 10→12；工具侧 limit 同步 12。
+  hits: 12,
   hitsChars: 1200,
   rulesChars: 1100,
   sessionInjects: 20,
   sessionInjectWindow: 40,
-  hitMinRel: 0.12, // 注入侧相关度下限（0 关闭），低于此值的命中不进 <memory_hits>
-  autoMaxPerTurn: 3, // 单轮最多带几条 source_type=auto 的命中（0 表示不限）
+  hitMinRel: 0.28, // 注入侧相关度下限（连续分，0 关闭），低于此值的命中不进 <memory_hits>
+  autoMaxPerTurn: 2, // 单轮最多带几条 source_type=auto 的命中（0 表示不限）
+  toolMinRel: 0.22, // 工具侧（memory_search）相关度下限；与 hitMinRel 分开，便于单独调
   // 2026-11-13（S1）：L0 硬约束层，取用户拍板类事实，每轮必带、不占 sessionInjects 配额
   rules: { enabled: true, max: 10, charsEach: 40 },
   extractor: {
@@ -42,6 +44,7 @@ export const DEFAULTS = {
     expandHits: 3,
     expandTop: 2,
     expandChars: 140,
+    expandMinCos: 0.35, // 关联邻居与查询的 cos 底噪
   },
   decay: {
     enabled: true,
@@ -66,6 +69,8 @@ export const DEFAULTS = {
     llm: { model: "", baseURL: "", apiKey: "", timeoutMs: 30000 },
   },
   replay: { enabled: true, auto: false, maxAttempts: 3, settleAfter: 2, perRun: 20, maxCalls: 5 },
+  // 2026-11-19（second batch）：staged 草稿的自动出口——超 TTL 归档（可恢复），不删。
+  staged: { ttlDays: 30 },
   // 2026-11-17（T2）：睡眠调度。后台维护作业（向量/抽取/遗忘+抽象/重放）只在
   // 「用户久未活动 + 夜间窗口」里跑；enabled=false 即回到「打开就跑」之外的完全不跑。
   sleep: {
@@ -77,7 +82,9 @@ export const DEFAULTS = {
   budget: { monthlyYuan: 20, costPerCallYuan: 0.005 },
   // 2026-11-11 索引地基：两者任一置 false 即回到旧行为（LIKE 兜底 / RRF 排序）
   fts: { enabled: true, dualColumn: true },
-  fusion: { enabled: true, wBm25: 0.45, wVec: 0.35, wStrength: 0.2 },
+  // 2026-11-19（降噪 B）：bmScale 控制 -bm25 的饱和速度；vecBase/vecSpan 把 cos 映射到 0-1
+  // 校准值（§6.3 实测 + 回归集 24 条）：bmScale 3→28、vecBase 0.35→0.4 压噪声；wBm25 0.45→0.35、wVec 0.4→0.55 提高 cos 权重
+  fusion: { enabled: true, wBm25: 0.35, wVec: 0.55, wStrength: 0.1, bmScale: 28, vecBase: 0.4, vecSpan: 0.45 },
   // memory_get 取原文才回流（2026-11-17 T0 后注入不再写分）；纯检索不写（尊重 2026-11-10 的只读决定）
   recallWriteback: { enabled: true, weight: 0.5, top: 3 },
 };

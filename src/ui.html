@@ -50,7 +50,7 @@ let API = API_BASES[0];
 let API_PICKED = false;
 async function pickBase() {
   for (const base of API_BASES) {
-    try { const r = await fetch(base + "/stats"); if (r.ok) { API = base; return; } } catch (e) { /* next */ }
+    try { const r = await fetch(base + "/stats", { headers: { "x-dsh-memory-panel": "1" } }); if (r.ok) { API = base; return; } } catch (e) { /* next */ }
   }
 }
 const $ = (s) => document.querySelector(s);
@@ -67,7 +67,7 @@ const h = (tag, attrs = {}, ...kids) => {
 };
 async function api(path, method = "GET", body) {
   const res = await fetch(API + path, {
-    method, headers: body ? { "content-type": "application/json" } : undefined,
+    method, headers: body ? { "content-type": "application/json", "x-dsh-memory-panel": "1" } : { "x-dsh-memory-panel": "1" },
     body: body ? JSON.stringify(body) : undefined,
   });
   const json = await res.json().catch(() => ({}));
@@ -111,14 +111,23 @@ async function renderOverview(main) {
     cards.append(h("div", { class: "card" }, h("b", {}, c[k] ?? 0), h("span", {}, label)));
   main.append(cards);
   main.append(h("p", { class: "muted" }, "闸门：" + s.gate + " · 向量模型：" + (s.embedder?.ready ? "就绪" : "降级为纯 FTS") + (s.budget ? " · 本月花费 ¥" + Number(s.budget.used || 0).toFixed(3) + " / ¥" + Number(s.budget.limit || 0).toFixed(0) : "")));
+  main.append(h("p", { class: "muted" }, "安全：" +
+    (s.security?.apiKeyConfigured ? "Key 已配置" : "Key 未配置") + " · " +
+    (s.security?.plaintextKey ? "旧明文仍在" : "无明文 Key") + " · API token " +
+    (s.security?.apiTokenEnabled ? "已启用" : "未启用")));
   main.append(h("p", { class: "muted", style: "border-left:3px solid #2b3550;padding-left:10px" },
-    "LLM 抽取默认关闭：只用规则与检索，零花费。到「配置」里填 API Key 并打开开关后才会自动抽取；每次约 0.005 元，每月上限 20 元。"));
+    "Key 只从环境变量读：设 DSH_MEMORY_API_KEY（或用 apiKeyEnv 指向别的变量名）后重启 DSH，面板不写明文。抽取开关打开后才会花钱，每次约 0.005 元，每月上限 20 元。"));
 }
 async function renderConfig(main) {
   const d = await api("/config");
   $("#root").textContent = d.config.root || "";
   main.innerHTML = "";
   main.append(h("p", { class: "muted" }, "带 ⓘ 的项鼠标悬停可看说明；改完点保存。面板暴露 " + d.schema.length + " 项，其余仍可写 config.json。"));
+  if (d.security) {
+    main.append(h("p", { class: "muted" },
+      (d.security.plaintextKey ? "安全：检测到旧明文 Key，建议清空并用环境变量。" : "安全：Key 未落盘。") +
+      " API token：" + (d.security.apiTokenEnabled ? "已启用（无 Origin 调用需 x-dsh-memory-token）。" : "未启用。")));
+  }
   const groups = [];
   for (const f of d.schema) {
     let g = groups.find((x) => x.name === f.group);
@@ -133,6 +142,12 @@ async function renderConfig(main) {
     const box = h("div", { class: "group" }, h("h3", {}, g.name));
     for (const f of g.items) {
       const input = (() => {
+        if (f.key === "extractor.apiKey") {
+          const wrap = h("div", { class: "row" });
+          const txt = h("span", { class: "muted" }, get(f.key) ? "旧明文 Key 仍在（掩码显示）；面板不再写入。" : "未配置；Key 只从环境变量读：设 DSH_MEMORY_API_KEY 后重启 DSH。");
+          wrap.append(txt, h("button", { onclick: () => { set(f.key, ""); txt.textContent = "已清空，保存后生效。"; } }, "清空旧 Key"));
+          return wrap;
+        }
         if (f.type === "bool") { const el = h("input", { type: "checkbox" }); el.checked = Boolean(get(f.key)); el.onchange = () => set(f.key, el.checked); return el; }
         if (f.type === "select") { const el = h("select"); for (const o of f.options || []) el.append(h("option", { value: o }, o)); el.value = get(f.key) ?? ""; el.onchange = () => set(f.key, el.value); return el; }
         const el = h("input", { type: f.type === "number" ? "number" : f.type === "secret" ? "password" : "text" });

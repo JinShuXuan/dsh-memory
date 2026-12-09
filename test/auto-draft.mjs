@@ -64,5 +64,27 @@ for (let i = 0; i < 2; i += 1) {
 }
 A.equal(listDrafts({ root }).length, 2, "步骤不足 3 条不起草");
 
+// 2026-12-09（P2）：反复复现但始终没有实质根因/做法 → 不再硬造空壳草稿
+for (let i = 0; i < 3; i += 1) {
+  const r = await err.execute({ action: "report", cmd: "bare2" });
+  A.match(String(r), /缺 root_cause/, "未诊断时回提示补根因");
+}
+for (let i = 0; i < 3; i += 1) {
+  await err.execute({ action: "report", cmd: "bare3", symptom: "失败现象足够长", root_cause: "x" });
+}
+A.equal(listDrafts({ root }).length, 2, "无实质根因不下起草稿");
+
+// 后补根因即升级：同一 cmd 第二次带根因不会另起一行
+const up1 = await err.execute({ action: "report", cmd: "upgrade-me", symptom: "失败现象足够长" });
+A.match(String(up1), /已记 sig=/);
+const up2 = await err.execute({
+  action: "report",
+  cmd: "upgrade-me",
+  symptom: "失败现象足够长",
+  root_cause: "没验证路径就动手",
+  lesson: "路径类操作先 glob 确认存在",
+});
+A.match(String(up2), /hits=2/, "补根因后累加同一行");
+
 rmSync(root, { recursive: true, force: true });
 console.log("auto-draft: ok");

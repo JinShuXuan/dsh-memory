@@ -24,6 +24,8 @@ import { resolveRoot } from "./src/paths.js";
 const DEFAULT_ROOT = resolveRoot();
 const TEXT_OUTPUT = { schema: { type: "string" }, render: (_a, v) => [{ type: "text", text: String(v) }] };
 const COLS = ["cmd", "symptom", "lesson", "root_cause", "where_solution"];
+/** 2026-12-09（P1）：未诊断行的统一提示语 */
+const DIAG_HINT = "缺 root_cause/lesson：这条只累加 hits，不写回记忆、不生成 skill 草稿；下次复现时补上根因即自动升级";
 
 export const ERROR_TABLE_DDL = `
 CREATE TABLE IF NOT EXISTS error_ledger (
@@ -190,24 +192,62 @@ export function createErrorLedger(api = {}) {
       return result;
     };
     const sig = signatureOf(command, rootCause);
-    const row = db.prepare("SELECT id, hits FROM error_ledger WHERE signature = ?").get(sig);
+    // 2026-12-09（P1）：只记了 cmd/symptom、没写根因或教训的行标 undiagnosed——
+    // 不写回记忆、不生成 skill 草稿，避免台账变成纯报错流水
+    const undiagnosed = !rootCause && !les;
+    let row = db.prepare("SELECT id, hits FROM error_ledger WHERE signature = ?").get(sig);
+    // 2026-12-09（P1b）：先报后补——同 cmd 的未诊断旧行，补上根因时直接升级，不另起一行
+    if (!row && rootCause) {
+      const bare = db
+        .prepare(
+          `SELECT id, hits FROM error_ledger WHERE signature = ? AND ${LIVE}
+             AND (root_cause IS NULL OR root_cause = '')`,
+        )
+        .get(signatureOf(command, ""));
+      if (bare) {
+        db.prepare("UPDATE error_ledger SET signature = ?, root_cause = ?, status = 'active', updated_at = ? WHERE id = ?").run(
+          sig,
+          rootCause,
+          nowIso(),
+          bare.id,
+        );
+        row = bare;
+      }
+    }
     if (row) {
       db.prepare(
         `UPDATE error_ledger SET hits = hits + 1, updated_at = ?,
            lesson = CASE WHEN ? <> '' THEN ? ELSE lesson END,
-           where_solution = CASE WHEN ? <> '' THEN ? ELSE where_solution END
+           where_solution = CASE WHEN ? <> '' THEN ? ELSE where_solution END,
+           status = CASE WHEN ? = 1 THEN 'active' ELSE status END
          WHERE id = ?`,
-      ).run(nowIso(), les, les, where, where, row.id);
+      ).run(nowIso(), les, les, where, where, undiagnosed ? 0 : 1, row.id);
       const hits = Number(row.hits ?? 0) + 1;
-      return notify({ ok: true, deduped: true, id: Number(row.id), signature: sig, hits });
+      return notify({
+        ok: true,
+        deduped: true,
+        id: Number(row.id),
+        signature: sig,
+        hits,
+        needsDiagnosis: undiagnosed,
+        ...(undiagnosed ? { message: DIAG_HINT } : {}),
+      });
     }
     const info = db
       .prepare(
-        `INSERT INTO error_ledger (signature, ts, cmd, symptom, root_cause, lesson, where_solution, applied, hits, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 0, 1, ?)`,
+        `INSERT INTO error_ledger (signature, ts, cmd, symptom, root_cause, lesson, where_solution, applied, hits, updated_at, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 0, 1, ?, ?)`,
       )
-      .run(sig, nowIso(), command, sym, rootCause, les, where, nowIso());
-    return notify({ ok: true, deduped: false, id: Number(info.lastInsertRowid), signature: sig, hits: 1 });
+      .run(sig, nowIso(), command, sym, rootCause, les, where, nowIso(), undiagnosed ? "undiagnosed" : "active");
+    return notify({
+      ok: true,
+      deduped: false,
+      id: Number(info.lastInsertRowid),
+      signature: sig,
+      hits: 1,
+      needsDiagnosis: undiagnosed,
+      ...(undiagnosed ? { message: DIAG_HINT } : {}),
+    });
   };
 
   /** 检索：LIKE 多字段打分（中文按子串，无需分词表），每条 ≤200 字符 */
@@ -281,9 +321,12 @@ export function createErrorLedger(api = {}) {
       150,
     );
 
-  /** 单条写回：addFact > store.insertRow > md 兜底；已 applied 的跳过 */
+  /** 单条写回：addFact > store.insertRow > md 兜底；已 applied 的跳过；未诊断的跳过 */
   const writebackOne = async (row) => {
     if (Number(row.applied) === 1) return { id: Number(row.id), skipped: true, reason: "already" };
+    if (!String(row.root_cause ?? "").trim() && !String(row.lesson ?? "").trim()) {
+      return { id: Number(row.id), skipped: true, reason: "needs_diagnosis" };
+    }
     const value = factFor(row);
     const sourceRef = `error_ledger:${row.id}`;
     let via = "md";
@@ -345,7 +388,11 @@ export function createErrorLedger(api = {}) {
     let rows;
     if (Number(all) === 1) {
       rows = db
-        .prepare(`SELECT * FROM error_ledger WHERE applied = 0 AND ${LIVE} ORDER BY hits DESC, id ASC LIMIT 20`)
+        .prepare(
+          `SELECT * FROM error_ledger WHERE applied = 0 AND ${LIVE}
+             AND ((root_cause IS NOT NULL AND root_cause <> '') OR (lesson IS NOT NULL AND lesson <> ''))
+           ORDER BY hits DESC, id ASC LIMIT 20`,
+        )
         .all();
     } else {
       const n = Number(id);
@@ -518,9 +565,11 @@ const buildDefs = (ledger) => [
     execute: guard(ledger, "REPORT_FAILED", async (ledger, a) => {
       const r = await ledger.report(a);
       if (!r.ok) return JSON.stringify(r);
-      return r.deduped
+      const base = r.deduped
         ? `error#${r.id} 已存在 hits=${r.hits}（只累加，未新增）`
         : `error#${r.id} 已记 sig=${r.signature}`;
+      // 2026-12-09（P1）：未诊断时把提示带出来，否则记录方看不到该补什么
+      return r.needsDiagnosis ? `${base}｜${r.message}` : base;
     }),
   },
   {

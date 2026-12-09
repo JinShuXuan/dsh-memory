@@ -73,6 +73,7 @@ import {
   summarizeScenario,
 } from "./p1.js";
 
+// DEPRECATED（2026-11-19 fixpack）：历史副本，唯一真源是 src/config.js 的 DEFAULTS（index.js:153）。改默认值请改 src/config.js。
 const _LEGACY_DEFAULTS = {
   gate: "assist", // off | shadow | assist（enforce 已并入 assist，保留旧值兼容）
   hits: 6,
@@ -330,6 +331,7 @@ function frontMatter(rec) {
     `cluster_key: ${q(rec.cluster_key)}`,
     `created_at: ${new Date(Number(rec.created_at)).toISOString()}`,
     `updated_at: ${new Date(Number(rec.updated_at)).toISOString()}`,
+    ...(rec.expires_at ? [`expires_at: ${new Date(Number(rec.expires_at)).toISOString()}`] : []),
     `tags: [${(rec.tags ?? []).map((t) => JSON.stringify(t)).join(", ")}]`,
     "---",
     "",
@@ -372,6 +374,35 @@ function shortId(id) {
   return `#${String(id).slice(-5)}`;
 }
 
+// 2026-11-19（second batch）：时效/事件时间用标签承载，md 真源天然带着，不加列也能迁移。
+function tagValue(tags, prefix) {
+  const arr = Array.isArray(tags) ? tags : [];
+  const hit = arr.find((t) => typeof t === "string" && t.startsWith(prefix));
+  return hit ? hit.slice(prefix.length) : null;
+}
+
+function isRealDate(s) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s ?? ""));
+  if (!m) return false;
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  return d.getUTCFullYear() === Number(m[1]) && d.getUTCMonth() === Number(m[2]) - 1 && d.getUTCDate() === Number(m[3]);
+}
+
+function eventDateOf(rec) {
+  const tags = Array.isArray(rec.tags) ? rec.tags : safeJson(rec.tags, []);
+  const ev = tagValue(tags, "event:");
+  return isRealDate(ev) ? ev : iso(rec.event_time ?? rec.created_at).slice(0, 10);
+}
+
+function tokenJaccard(a, b) {
+  const A = new Set(tokenize(a));
+  const B = new Set(tokenize(b));
+  if (A.size === 0 || B.size === 0) return 0;
+  let inter = 0;
+  for (const t of A) if (B.has(t)) inter += 1;
+  return inter / (A.size + B.size - inter);
+}
+
 /**
  * 2026-11-17（T0）：采纳回流强度 ∈ [0, 0.15]。
  * adopted=1 给 0.10，used_count 再按 log2 折到最多 0.05 —— 合起来封顶 0.15。
@@ -381,7 +412,35 @@ function feedbackStrength(adopted, usedCount) {
   const adoptedPart = Number(adopted) > 0 ? 0.1 : 0;
   const used = Math.max(0, Number(usedCount) || 0);
   const usedPart = Math.min(1, Math.log2(1 + used) / 3); // used=1→0.33、3→0.67、7→1
-  return Math.min(0.15, adoptedPart + 0.05 * usedPart);
+  // 2026-11-19（降噪）：used_count 回流砍半（0.05→0.03）。原来「被注入→计数涨→更强→更常被注入」
+  // 是与查询无关的正反馈，越吵越响；降权后只留微调，压不过相关度。
+  return Math.min(0.13, adoptedPart + 0.03 * usedPart);
+}
+
+/**
+ * 2026-11-19（降噪根治 C）：意图记忆与事实分层。
+ * 计划/愿望/决定回答的是「当时打算做什么」，不是可复用的事实；默认 facts 检索不召回它们，
+ * 只在用户问「之前打算做什么」或显式 mode=plan 时放行（见 isIntentQuery）。
+ * 用户亲手写的事实（user_explicit/explicit/manual）一律保留为 fact——不能一刀切：
+ * 「记忆根目录是 D:\dsh-memory」这类明确事实、以及「自记弯路纪律」这类约定，照常召回。
+ */
+const INTENT_PREDICATES = new Set([
+  "decided_to", "decided", "decides", "plans_to", "plans_to_do", "plans", "plan",
+  "wants", "want", "wanted", "requests", "requested", "proposes", "propose", "prioritizes",
+  "决定", "希望", "想要", "打算", "计划", "要求", "准备",
+]);
+const EXPLICIT_SOURCES = new Set(["user_explicit", "explicit", "manual"]);
+function classifyKind(rec) {
+  if (EXPLICIT_SOURCES.has(String(rec?.source_type ?? ""))) return "fact";
+  if (String(rec?.mtype ?? "") === "decision") return "intent";
+  const pred = String(rec?.predicate ?? "").trim().toLowerCase();
+  if (INTENT_PREDICATES.has(pred)) return "intent";
+  return "fact";
+}
+const INTENT_QUERY_RE =
+  /(之前|以前|上次|先前).{0,8}(打算|计划|准备|想做|说过|提到|决定)|(打算|计划|待办|下一步|未完成|未做完|没做完|还没做|还没|进展|做到哪|要做什么|接下来做什么|想做什么|todo|TODO)/;
+function isIntentQuery(query) {
+  return INTENT_QUERY_RE.test(String(query ?? ""));
 }
 
 /**
@@ -708,6 +767,10 @@ async function sleepPass(store, cfg = {}) {
         }
       }
     }
+    // 2026-11-19（second batch）：staged 自动出口——超 TTL 归档，避免草稿越积越多
+    const stagedCfg = loadConfig().staged ?? {};
+    const stagedOut = store.archiveStaleStaged({ ttlDays: stagedCfg.ttlDays });
+    if (stagedOut.archived) log("staged TTL 归档：", stagedOut.archived);
   });
 
   // 4) 巩固重放：不改既有语义——每天最多一次，每次最多 replay.maxCalls 次模型调用
@@ -982,12 +1045,42 @@ class MemoryStore {
       usage_dirty: "INTEGER DEFAULT 0",
       // 2026-11-11（P1）：记忆类型（facts 默认 / lesson / decision / node / archive）+ 草稿阶段 + 教训摘要
       mtype: "TEXT",
+      // 2026-11-19（降噪 C）：事实/意图分层：fact | intent
+      kind: "TEXT NOT NULL DEFAULT 'fact'",
       stage: "TEXT NOT NULL DEFAULT 'active'",
       summary: "TEXT",
     };
     const have = new Set(this.db.prepare("PRAGMA table_info(memory)").all().map((c) => c.name));
     for (const [name, type] of Object.entries(wanted)) {
       if (!have.has(name)) this.db.exec(`ALTER TABLE memory ADD COLUMN ${name} ${type}`);
+    }
+    // 2026-11-19（降噪 C）：意图记忆分层回填，只跑一次（新行由 INSERT 时 classifyKind 决定）。
+    try {
+      const done = this.db.prepare("SELECT v FROM meta WHERE k = 'kind_backfill'").get();
+      if (!done) {
+        const rows = this.db
+          .prepare("SELECT id, predicate, mtype, source_type FROM memory WHERE deleted_at IS NULL")
+          .all();
+        const upd = this.db.prepare("UPDATE memory SET kind = ? WHERE id = ?");
+        let n = 0;
+        this.db.exec("BEGIN");
+        for (const r of rows) {
+          if (classifyKind(r) !== "fact") {
+            upd.run("intent", r.id);
+            n += 1;
+          }
+        }
+        this.db.prepare("INSERT OR REPLACE INTO meta (k, v) VALUES ('kind_backfill', ?)").run(String(Date.now()));
+        this.db.exec("COMMIT");
+        if (n) log("kind 回填：", n);
+      }
+    } catch (error) {
+      try {
+        this.db.exec("ROLLBACK");
+      } catch {
+        /* 已无事务 */
+      }
+      log("kind 回填跳过：", String(error?.message ?? error));
     }
     this.db.exec("UPDATE memory SET content = value WHERE content IS NULL");
     this.db.exec("UPDATE memory SET layer = 'atomic' WHERE layer IS NULL");
@@ -1281,8 +1374,8 @@ class MemoryStore {
           `INSERT INTO memory (id, scope, subject, predicate, value, tags, status, confidence, source_type, source_ref, source_seq,
              created_at, updated_at, md_path, content_hash, layer, content, content_seg, trust, superseded_by, replaces,
              cluster_key, parent_scenario_id, node_ids, vec_state, deleted_at, expires_at, access_count, author,
-             used_count, adopted, mtype, stage, summary)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             used_count, adopted, mtype, kind, stage, summary)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           rec.id,
@@ -1317,6 +1410,7 @@ class MemoryStore {
           rec.used_count ?? (Number(rec.used) || 0),
           rec.adopted ? 1 : 0,
           rec.mtype ?? null,
+          rec.kind ?? classifyKind(rec),
           rec.stage ?? "active",
           rec.summary ?? null,
         );
@@ -1436,7 +1530,9 @@ class MemoryStore {
       subject,
       predicate,
       value,
-      tags: (candidate.tags ?? []).slice(0, 6),
+      tags: (candidate.tags ?? [])
+        .slice(0, 6)
+        .filter((t) => !/^(event|until):/.test(String(t)) || isRealDate(String(t).slice(String(t).indexOf(":") + 1))),
       confidence: Math.min(Math.max(Number(candidate.confidence) || 0.8, 0.05), 1),
       source_type: sourceType,
       author: candidate.author === "assistant" ? "assistant" : "user",
@@ -1447,6 +1543,9 @@ class MemoryStore {
       stage: candidate.stage ?? "active",
       summary: candidate.summary ?? null,
     };
+    // 2026-11-19（second batch）：valid_until 标签落成 expires_at，冲突裁决与过期降权可直接用
+    const untilTag = (cand.tags ?? []).find((t) => /^until:\d{4}-\d{2}-\d{2}$/.test(t) && isRealDate(t.slice(6)));
+    if (untilTag) cand.expires_at = Date.parse(`${untilTag.slice(6)}T23:59:59+08:00`) || null;
 
     // 2026-11-10 语义判重：调用方先用 findSameFact() 找到「同一件事」的旧条传进来；
     // 没有提示时退回同值精确匹配（幂等合并），不再把「值变了」误判成全新事实。
@@ -1459,6 +1558,29 @@ class MemoryStore {
         .get(scope, subject, predicate, hash16(value));
     }
 
+    // 2026-11-19（second batch）：无向量模型时，用词项 Jaccard 兜底「同一件事改口」。
+    // 否则没有 embedder 的机器上值一变就两条 active 并存。
+    if (!existing && subject && predicate && (!this.embedder || !this.embedder.ready)) {
+      const rows = this.db
+        .prepare(
+          "SELECT * FROM memory WHERE scope = ? AND subject = ? AND predicate = ? AND layer = 'atomic' AND status = 'active' AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 8",
+        )
+        .all(scope, subject, predicate);
+      let best = null;
+      let bestSim = 0;
+      for (const row of rows) {
+        const sim = tokenJaccard(value, row.value);
+        if (sim > bestSim) {
+          bestSim = sim;
+          best = row;
+        }
+      }
+      if (best && bestSim > 0.8) {
+        existing = best;
+        existingHint = best;
+      }
+    }
+
     // 语义判重命中的旧条 = 同一件事被重新表述/改口：同优先级或更高优先级直接覆盖，
     // 不再走「同级 30 天内进待审」那条路，否则每次重述都会往 pending 里塞一条。
     const semanticHit = Boolean(existingHint && existing && !candidate.force);
@@ -1469,14 +1591,22 @@ class MemoryStore {
           ? { action: "supersede", supersedeId: existing.id, reason: "same_fact" }
           : decideConflict({ existing, candidate: cand, now });
     if (decision.action === "merge" && existing) {
-      const tags = [...new Set([...(JSON.parse(existing.tags || "[]")), ...cand.tags])];
+      const oldAll = JSON.parse(existing.tags || "[]");
+      const newTags = cand.tags ?? [];
+      const hasEvent = newTags.some((t) => String(t).startsWith("event:"));
+      const hasUntil = newTags.some((t) => String(t).startsWith("until:"));
+      const oldTags = oldAll.filter((t) => {
+        const s = String(t);
+        return !((hasEvent && s.startsWith("event:")) || (hasUntil && s.startsWith("until:")));
+      });
+      const tags = [...new Set([...oldTags, ...newTags])];
       const confidence = Math.max(Number(existing.confidence) || 0, cand.confidence);
       const content = existing.content ?? existing.value;
-      const rec = { ...existing, value: content, content, tags, confidence, updated_at: now, content_hash: hash16(content) };
+      const rec = { ...existing, value: content, content, tags, confidence, updated_at: now, content_hash: hash16(content), expires_at: cand.expires_at ?? existing.expires_at ?? null };
       rec.md_path = this.writeMarkdown(rec);
       this.db
-        .prepare("UPDATE memory SET tags = ?, confidence = ?, updated_at = ?, content_hash = ?, md_path = ? WHERE id = ?")
-        .run(JSON.stringify(tags), confidence, now, rec.content_hash, rec.md_path, existing.id);
+        .prepare("UPDATE memory SET tags = ?, confidence = ?, updated_at = ?, content_hash = ?, md_path = ?, expires_at = ? WHERE id = ?")
+        .run(JSON.stringify(tags), confidence, now, rec.content_hash, rec.md_path, rec.expires_at, existing.id);
       this.reindexFts(existing.id, content, existing.subject, existing.predicate, tags);
       log("resolve：合并", existing.id);
       return { action: "merge", id: existing.id };
@@ -1533,6 +1663,7 @@ class MemoryStore {
       mtype: cand.mtype ?? null,
       summary: cand.summary ?? null,
       stage: cand.stage || "active",
+      expires_at: cand.expires_at ?? null,
     };
     rec.md_path = this.writeMarkdown(rec);
     try {
@@ -1895,6 +2026,19 @@ class MemoryStore {
   }
 
   /** md 是权威投影：改状态先重写 md，再改索引 */
+  /** 2026-11-19（second batch）：staged 自动出口——超 TTL 的草稿归档（可恢复），不删。 */
+  archiveStaleStaged({ ttlDays = 30, now = Date.now() } = {}) {
+    const raw = Number(ttlDays);
+    if (raw === 0) return { archived: 0 };
+    const days = Number.isFinite(raw) && raw > 0 ? raw : 30;
+    const cutoff = now - Math.max(1, days) * 86400000;
+    const rows = this.db
+      .prepare("SELECT id FROM memory WHERE stage = 'staged' AND status = 'active' AND deleted_at IS NULL AND created_at < ?")
+      .all(cutoff);
+    for (const r of rows) this.setStatus(r.id, "archived", now, { reason: "staged_ttl" });
+    return { archived: rows.length };
+  }
+
   setStatus(id, status, now = Date.now(), opts = {}) {
     const row = this.db.prepare("SELECT * FROM memory WHERE id = ?").get(id);
     if (!row) return;
@@ -1920,6 +2064,7 @@ class MemoryStore {
           author: row.author ?? "user",
           source_ref: row.source_ref,
           created_at: Number(row.created_at),
+          expires_at: row.expires_at ?? null,
           updated_at: now,
         });
       }
@@ -1928,9 +2073,9 @@ class MemoryStore {
     }
     this.db
       .prepare(
-        "UPDATE memory SET status = ?, updated_at = ?, superseded_by = COALESCE(?, superseded_by), archived_at = COALESCE(?, archived_at), state_before_archive = COALESCE(?, state_before_archive) WHERE id = ?",
+        "UPDATE memory SET status = ?, updated_at = ?, superseded_by = COALESCE(?, superseded_by), archived_at = COALESCE(?, archived_at), state_before_archive = COALESCE(?, state_before_archive), deleted_at = CASE WHEN ? = 'deleted' THEN COALESCE(deleted_at, ?) WHEN ? = 'active' THEN NULL ELSE deleted_at END WHERE id = ?",
       )
-      .run(status, now, supersededBy, archivedAt, before, id);
+      .run(status, now, supersededBy, archivedAt, before, status, now, status, id);
     if (status === "archived" || status === "superseded" || status === "deleted") {
       this.vec.delete(id);
       // 2026-11-10：失效的记忆不再参与关联，边一并清掉
@@ -2066,7 +2211,7 @@ class MemoryStore {
     };
     if (mode === "timeline") return list("status = 'active'");
     if (mode === "archive") return list("status = 'archived'");
-    if (mode === "staged") return list("stage = 'staged'");
+    if (mode === "staged") return list("stage = 'staged' AND status = 'active'");
     // 2026-11-17（A7）：node 模式已删除（mtype 里永远没有 node，入口只留空页），落到 facts 兜底。
     // skill/lesson/decision 三个模式的数据源不再是 memory.mtype 单列——mtype 历史全空，
     // 真实语义在 predicate / error_ledger（教训）/ skills-drafts（技能）里，见 src/mode-source.js。
@@ -2088,11 +2233,20 @@ class MemoryStore {
 
   async search(query, scope, limit, mode = "facts") {
     const m = String(mode || "facts").toLowerCase();
-    if (m && m !== "facts") return this.modeSearch(m, String(query ?? ""), scope, limit);
+    if (m && m !== "facts" && m !== "plan") return this.modeSearch(m, String(query ?? ""), scope, limit);
+    // 2026-11-19（C）：问计划/待办/以前打算时放行意图记忆；否则它们不进事实检索
+    const wantIntent = m === "plan" || isIntentQuery(query);
     const max = Math.min(Math.max(Number(limit) || 6, 1), 50);
     const POOL = 50;
-    const qTokens = tokenize(query);
-    const lexical = this.fts ? this.lexicalTop(qTokens, scope, POOL, query) : this.overlapTop(qTokens, scope, POOL);
+    // 2026-11-19（降噪 C3）：单个汉字（的/和/是/了）不是检索意图，却能把 18~50 条拉进候选（实测 bm 4~9.6）。
+    // 只在查询侧剔除，索引侧不动；剔空了就回退到原词表，避免「肉」这种单字查询查不到。
+    const qTokensRaw = tokenize(query);
+    const qTokensFiltered = qTokensRaw.filter((t) => !/^[\u4e00-\u9fa5]$/.test(t));
+    const qTokens = qTokensFiltered.length > 0 ? qTokensFiltered : qTokensRaw;
+    let lexical = this.fts ? this.lexicalTop(qTokens, scope, POOL, query) : this.overlapTop(qTokens, scope, POOL);
+    // 2026-11-19（second batch）：索引侧没有单字 token，单字中文查询补一条 LIKE 回退。
+    const singleCharQuery = qTokensRaw.length > 0 && qTokensRaw.every((t) => /^[\u4e00-\u9fa5]$/.test(t));
+    if (lexical.length === 0 && singleCharQuery) lexical = this.likeTop(qTokensRaw, scope, POOL);
     const semantic = await this.vectorTop(query, scope, POOL);
     const lists = [lexical, semantic].filter((l) => l.length > 0);
     if (lists.length === 0) return [];
@@ -2117,6 +2271,8 @@ class MemoryStore {
       if (!h?.value) return;
       // 2026-11-11（P1）：草稿态不进默认 facts 检索，只在 mode=staged 可见
       if (h.stage === "staged") return;
+      // 2026-11-19（C）：意图记忆默认与事实分开召回
+      if (h.kind === "intent" && !wantIntent) return;
       const act = decayOn ? this.activationById(r.id) : 1;
       let w = 0.4 + 0.6 * Math.min(act, 1);
       if (h.status === "archived") w *= Number(decayCfg.archivedFactor) || 0.5;
@@ -2136,6 +2292,7 @@ class MemoryStore {
           const until = tags.find((t) => String(t).startsWith("until:"));
           const day = until ? String(until).slice(6) : "";
           if (/^\d{4}-\d{2}-\d{2}$/.test(day) && Date.parse(`${day}T23:59:59Z`) < Date.now()) expired = true;
+          if (!expired && h.expires_at && Number(h.expires_at) < Date.now()) expired = true;
         }
       } catch {
         /* tags 异常就当没过期 */
@@ -2147,6 +2304,8 @@ class MemoryStore {
       if (isCore) w *= stale ? Number(abstractCfg.staleWeight) || 0.8 : 1.2;
       ranked.push({
         ...h,
+        // 2026-11-19（降噪 B 桥接）：把绝对相关度带出 search，注入侧的 rel 下限/排序才有可比量
+        rel: Number(r.rel),
         activation: Number(act.toFixed(2)),
         decay_weight: Number(w.toFixed(2)),
         stale: isCore ? stale : undefined,
@@ -2156,6 +2315,14 @@ class MemoryStore {
     });
     // 同分按创建时间新的在前（fusion 下同分很常见，靠稳定排序避免抖动）
     ranked.sort((a, b) => b._final - a._final || String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")));
+    // 2026-11-19（C2）：问计划时把意图记忆前置——它们与计划词的词面重合低，光靠 rel 挤不到前面。
+    // 但设上限 8 条：intent 有 190+ 条，全占会把一页名额吃光，事实一条都进不来（组内仍保持上面的 _final 次序）。
+    if (wantIntent) {
+      const intentCap = Math.min(8, max);
+      const intents = ranked.filter((h) => h.kind === "intent").slice(0, intentCap);
+      const facts = ranked.filter((h) => h.kind !== "intent");
+      ranked.splice(0, ranked.length, ...intents, ...facts);
+    }
     const hits = ranked.slice(0, max).map(({ _final, ...h }) => h);
     // 2026-11-11（C2 修订）：search 保持只读（与 v3「纯检索不写」一致）；命中不计数，避免每轮注入造成写放大
     return hits;
@@ -2207,15 +2374,15 @@ class MemoryStore {
   }
 
   /**
-   * 2026-11-11：加权融合。score = wBm25*bm25_norm + wVec*cos_norm + wStrength*strength，三者都归一到 [0,1]。
-   * bm25 只对 lexical 池做 min-max（越负越好），cos 用 (cos+1)/2 直接映射；只在一路出现的候选另一路补 0。
+   * 2026-11-19（降噪根治 B）：连续打分，取消 min-max 归一与布尔门槛。
+   * 旧实现把「本次查询内的相对排名」当相关度：头名必得 1.0，无关条目也能越过注入下限。
+   * 新实现：bm25 与 cos 各自单调映射到 0-1，不中途丢弃任何候选；是否进门交给调用方的 rel 下限。
    */
   fusionRank(lexical, semantic, cfg) {
     let wB = Number(cfg.wBm25 ?? 0.45);
-    let wV = Number(cfg.wVec ?? 0.35);
-    let wS = Number(cfg.wStrength ?? 0.2);
-    // 2026-11-11（D）：语义路缺席（没 embedder / 向量没建）时 wVec 的份量是白丢的。
-    // 把剩下两路按 wB+wS 归一，让分数回到 [0,1] 可比区间；wS=0 或两路都空时不动。
+    let wV = Number(cfg.wVec ?? 0.4);
+    let wS = Number(cfg.wStrength ?? 0.1);
+    // 某一路缺席时它的权重是白丢的：按剩余两路归一，让分数仍落在 0-1 可比区间。
     if (semantic.length === 0 && lexical.length > 0) {
       const den = wB + wS;
       if (wS > 0 && den > 0) {
@@ -2223,14 +2390,28 @@ class MemoryStore {
         wS = wS / den;
       }
       wV = 0;
+    } else if (lexical.length === 0 && semantic.length > 0) {
+      const den = wV + wS;
+      if (wS > 0 && den > 0) {
+        wV = wV / den;
+        wS = wS / den;
+      }
+      wB = 0;
     }
-    const bm = normScores(lexical, true);
-    const vc = normScores(semantic, false);
-    const ids = new Set([...bm.keys(), ...vc.keys()]);
+    const bmScale = Math.max(Number(cfg.bmScale ?? 3), 0.01); // -bm25 的饱和尺度
+    const cosBase = Number(cfg.vecBase ?? 0.35); // cos 底噪起点
+    const cosSpan = Math.max(Number(cfg.vecSpan ?? 0.45), 0.01); // 底噪到满分的跨度
+    const bm = new Map();
+    for (const r of lexical) bm.set(r.id, -Number(r.score));
+    const vc = new Map();
+    for (const r of semantic) vc.set(r.id, Number(r.score));
     const out = [];
-    for (const id of ids) {
-      const b = bm.get(id) ?? 0;
-      const v = vc.get(id) ?? 0;
+    for (const id of new Set([...bm.keys(), ...vc.keys()])) {
+      const bmRaw = Math.max(0, bm.get(id) ?? 0);
+      const cos = vc.get(id) ?? 0;
+      // 连续映射：无拐点、无丢弃（bmRaw=0 → 0；cos 低于底噪 → 0 分，但仍留在候选里）
+      const b = 1 - Math.exp(-bmRaw / bmScale);
+      const v = Math.max(0, Math.min(1, (cos - cosBase) / cosSpan));
       const s = this.strengthOf(id);
       out.push({ id, rel: Math.max(0, wB * b + wV * v + wS * s) });
     }
@@ -2416,22 +2597,41 @@ class MemoryStore {
     return out;
   }
 
-  /** 由命中项扩一跳：取前 expandHits 条的邻居，排除已命中，按权重取前 limit 条 */
-  searchRelated(hits, limit = 3, exclude = new Set()) {
+  /**
+   * 由命中项扩一跳：邻居还必须与「本次查询」相关，否则只是图谱噪声（2026-11-19 降噪）。
+   * 用 cos(query, 邻居) 给权重打折排序；与查询零相关的邻居权重归零，不占 expand 配额。
+   */
+  async searchRelated(hits, limit = 3, exclude = new Set(), query = "") {
     const cfg = loadConfig().link ?? {};
     if (!cfg.enabled) return [];
+    const cosBase = Number(cfg.expandMinCos ?? 0.35);
+    let qv = null;
+    if (query && this.embedder) {
+      try {
+        qv = await this.embedder.embed(query);
+      } catch {
+        qv = null;
+      }
+    }
     const seen = new Set([...(exclude ?? []), ...(hits ?? []).map((h) => h.id)]);
     const seeds = (hits ?? []).slice(0, Math.max(Number(cfg.expandHits) || 3, 1));
-    const out = [];
+    const scored = [];
     for (const seed of seeds) {
       for (const n of this.linksOf(seed?.id, 6)) {
         if (seen.has(n.id)) continue;
         seen.add(n.id);
-        out.push(n);
+        let qrel = 1;
+        if (qv) {
+          const v = this.vec.get(n.id);
+          qrel = v ? Math.max(0, Math.min(1, (cosine(qv, v) - cosBase) / (1 - cosBase))) : 0;
+        }
+        const w = Number(n.weight ?? 0) * (qv ? qrel : 1);
+        if (w <= 0) continue;
+        scored.push({ ...n, weight: Number(w.toFixed(3)) });
       }
     }
-    out.sort((a, b) => Number(b.weight ?? 0) - Number(a.weight ?? 0));
-    return out.slice(0, Math.min(Math.max(limit, 1), 10));
+    scored.sort((a, b) => Number(b.weight ?? 0) - Number(a.weight ?? 0));
+    return scored.slice(0, Math.min(Math.max(limit, 1), 10));
   }
 
   // ---------- 遗忘（2026-11-10）：可逆降权 + 归档，绝不自动删除 ----------
@@ -3141,6 +3341,19 @@ class MemoryStore {
     return scored.slice(0, limit);
   }
 
+  likeTop(qTokens, scope, limit) {
+    const chars = (qTokens ?? []).filter((t) => /^[\u4e00-\u9fa5]$/.test(t));
+    if (chars.length === 0) return [];
+    const like = `%${chars[0]}%`;
+    const sql = scope
+      ? "SELECT id FROM memory WHERE status IN ('active','archived') AND deleted_at IS NULL AND scope = ? AND (value LIKE ? OR content LIKE ?) LIMIT ?"
+      : "SELECT id FROM memory WHERE status IN ('active','archived') AND deleted_at IS NULL AND (value LIKE ? OR content LIKE ?) LIMIT ?";
+    const rows = scope
+      ? this.db.prepare(sql).all(scope, like, like, limit)
+      : this.db.prepare(sql).all(like, like, limit);
+    return rows.map((r, i) => ({ id: r.id, score: -(1 + i) }));
+  }
+
   async vectorTop(query, scope, limit) {
     if (!this.embedder || this.vec.size === 0) return [];
     const qv = await this.embedder.embed(query);
@@ -3212,7 +3425,7 @@ class MemoryStore {
   hydrate(id, score) {
     const row = this.db
       .prepare(
-        "SELECT id, scope, subject, predicate, value, tags, status, source_type, created_at, confidence, md_path, pinned, pin_source, layer, updated_at, used_count, adopted, mtype, stage, summary, author FROM memory WHERE id = ?",
+        "SELECT id, scope, subject, predicate, value, tags, status, source_type, created_at, confidence, md_path, pinned, pin_source, layer, updated_at, used_count, adopted, mtype, stage, summary, kind, author FROM memory WHERE id = ?",
       )
       .get(id);
     if (!row) return { id, score: null };
@@ -3228,7 +3441,7 @@ class MemoryStore {
       author: row.author ?? "user",
       created_at: Number(row.created_at),
       confidence: Number(row.confidence),
-      score: typeof score === "number" ? Number((-score).toFixed(6)) : null,
+      score: typeof score === "number" ? Number(score.toFixed(4)) : null,
       pinned: Number(row.pinned ?? 0),
       pin_source: row.pin_source ?? "auto",
       layer: row.layer ?? "atomic",
@@ -3238,6 +3451,8 @@ class MemoryStore {
       adopted: Number(row.adopted ?? 0) ? 1 : 0,
       // 2026-11-11（P1）：类型/阶段/摘要，供 mode 过滤与短卡展示
       mtype: row.mtype ?? null,
+      // 2026-11-19（C）：事实/意图分层
+      kind: row.kind ?? "fact",
       stage: row.stage ?? "active",
       summary: row.summary ?? null,
     };
@@ -3358,6 +3573,16 @@ class MemoryStore {
     }
     const mdRows = cnt("SELECT COUNT(*) AS n FROM memory WHERE deleted_at IS NULL AND md_path IS NOT NULL");
     orphans.mdMissing = Math.max(0, mdFiles - mdRows);
+    // 2026-11-19（second batch）：反向孤儿——库里有行、md 文件已丢。原来只查「md 多于库行」，单向。
+    let dbMissingMd = 0;
+    try {
+      for (const r of this.db.prepare("SELECT md_path FROM memory WHERE deleted_at IS NULL AND status <> 'deleted' AND md_path IS NOT NULL").all()) {
+        if (r.md_path && !existsSync(r.md_path)) dbMissingMd += 1;
+      }
+    } catch {
+      dbMissingMd = 0;
+    }
+    orphans.dbMissingMd = dbMissingMd;
     const ratio = (ok, total) => (total > 0 ? Number((ok / total).toFixed(3)) : 1);
     return {
       ok: true,
@@ -3375,7 +3600,7 @@ class MemoryStore {
         orphans.ftsWithoutMemory === 0 &&
         orphans.ftsDuplicates === 0 &&
         orphans.vecWithoutMemory === 0 &&
-        rows.vecPending === 0,
+        (rows.vecPending === 0 || !this.embedder?.ready),
     };
   }
 
@@ -3606,6 +3831,28 @@ function sessionWorkspace(store, session) {
   } catch {
     return undefined;
   }
+}
+
+// 2026-11-19（fixpack）：工具侧默认检索范围——global + 当前工作区，不再缺省全库并集。
+// 显式传 scope 时只查该 scope；显式传 "all" 才回到旧的全库并集行为。
+function searchScopesFor(store, agent, explicit) {
+  const s = String(explicit ?? "").trim().toLowerCase();
+  if (s === "all") return [undefined];
+  if (s) return [s];
+  const session = sessionKeyOf(agent);
+  const ws = workspaceScopeFor(agent) ?? sessionWorkspace(store, session);
+  return ws && ws !== "global" ? ["global", ws] : ["global"];
+}
+
+// 2026-11-19（fixpack）：双 scope 结果合并——按 id 去重，fact 按 rel 排序，列表模式按 created_at 倒序。
+function mergeHits(parts, take, listMode = false) {
+  const byId = new Map();
+  for (const h of parts.flat()) {
+    const prev = byId.get(h.id);
+    if (!prev || Number(h.score ?? 0) > Number(prev.score ?? 0)) byId.set(h.id, h);
+  }
+  const key = listMode ? (h) => Number(h.created_at ?? 0) : (h) => Number(h.score ?? 0);
+  return [...byId.values()].sort((a, b) => key(b) - key(a)).slice(0, take);
 }
 
 // 2026-11-13（S5）：召回失败流水——检索 0 命中时记一行，用来调阈值/补事实
@@ -4055,15 +4302,22 @@ async function ensurePapers(config) {
   return papersPromise;
 }
 
+function escapeMemoryText(text) {
+  return String(text ?? "")
+    .replace(/&(?!(?:#\d+|#x[0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]*);)/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
 function formatHits(hits, config, related = [], extra = {}) {
   const lines = [`<memory_hits count="${hits.length}" trust="mixed">`];
   let used = lines[0].length;
   let shown = 0; // 2026-11-17（T0）：真正写进提示词的条数（字符预算可能砍尾）
   for (const hit of hits) {
-    const when = iso(hit.created_at).slice(0, 10);
-    const body = String(hit.value ?? "").replace(/\s+/g, " ").slice(0, 80);
+    const when = eventDateOf(hit);
+    const body = escapeMemoryText(String(hit.value ?? "").replace(/\s+/g, " ").slice(0, 80));
     // 2026-11-13（S7）：过期事实照带但标出来，不静默当现状用
-    const line = `- ${shortId(hit.id)} [${when}] (${hit.source_type}) ${body}${hit.expired ? "（已过期，仅作参考）" : ""}`;
+    const line = `- ${shortId(hit.id)} [${when}] (${escapeMemoryText(hit.source_type)}) ${body}${hit.expired ? "（已过期，仅作参考）" : ""}`;
     if (used + line.length + 60 > config.hitsChars) break;
     lines.push(line);
     used += line.length + 1;
@@ -4075,7 +4329,7 @@ function formatHits(hits, config, related = [], extra = {}) {
   const coreHit = hits.find((h) => h.layer === "core" && String(h.value ?? "").trim());
   if (coreHit) {
     const suffix = coreHit.stale ? "（可能已过时）" : "";
-    const line = `≈ 归纳：${String(coreHit.value).replace(/\s+/g, " ").slice(0, 100)}${suffix}`;
+    const line = `≈ 归纳：${escapeMemoryText(String(coreHit.value).replace(/\s+/g, " ").slice(0, 100))}${suffix}`;
     if (used + line.length + 40 <= config.hitsChars) {
       lines.push(line);
       used += line.length + 1;
@@ -4094,7 +4348,7 @@ function formatHits(hits, config, related = [], extra = {}) {
     const shown = new Set(hits.map((h) => h.id));
     for (const r of related) {
       if (shown.has(r.id)) continue; // 防调用方传错：已经在 hits 里的不重复带出
-      const seg = `${shortId(r.id)} ${String(r.value ?? "").replace(/\s+/g, " ").slice(0, 40)}`;
+      const seg = `${shortId(r.id)} ${escapeMemoryText(String(r.value ?? "").replace(/\s+/g, " ").slice(0, 40))}`;
       if (len + seg.length + 2 > cap) break;
       parts.push(seg);
       len += seg.length + 2;
@@ -4308,6 +4562,10 @@ function applyInner(ctx) {
             type: "string",
             description: "可选：有效截止日 YYYY-MM-DD；过期后注入会标「已过期」并降权",
           },
+          event_time: {
+            type: "string",
+            description: "可选：事件发生日 YYYY-MM-DD；不填回退 recorded 时间，注入时显示该日期",
+          },
           goal: { type: "string", description: "可选：绑定目标 id/名称，memory_admin close_goal 时统一归档" },
         },
         required: ["value"],
@@ -4334,7 +4592,9 @@ function applyInner(ctx) {
                 .filter(Boolean);
               // 2026-11-13（S7）：时效与目标用标签承载，不动表结构，md 真源也天然带着
               const until = String(args.valid_until ?? "").trim();
-              if (/^\d{4}-\d{2}-\d{2}$/.test(until)) tags.push(`until:${until}`);
+              if (isRealDate(until)) tags.push(`until:${until}`);
+              const ev = String(args.event_time ?? "").trim();
+              if (isRealDate(ev)) tags.push(`event:${ev}`);
               const goal = String(args.goal ?? "").trim();
               if (goal) tags.push(`goal:${goal.slice(0, 40)}`);
               return tags;
@@ -4386,23 +4646,23 @@ function applyInner(ctx) {
     register({
       name: "memory_search",
       description:
-        "记忆检索。mode=facts(默认)/error(台账摘要)/skill/lesson/decision/timeline/archive/staged。只回短卡，原文调 memory_get。",
+        "记忆检索。mode=facts(默认)/plan/error(台账摘要)/skill/lesson/decision/timeline/archive/staged。只回短卡，原文调 memory_get。",
       parameters: {
         type: "object",
         properties: {
           query: { type: "string", description: "检索词或一句话" },
-          scope: { type: "string", description: "可选：global 或 ws-xxxxxxxx" },
-          limit: { type: "string", description: "可选：返回条数，默认 6，最多 50" },
+          scope: { type: "string", description: "可选：global / ws-xxxxxxxx / all（全工作区并集）；缺省=global+当前工作区" },
+          limit: { type: "string", description: "可选：返回条数，默认 12，最多 50" },
           expand: { type: "string", description: "可选：true 时附带一跳关联" },
           mode: {
             type: "string",
-            description: "facts(默认) | error(错误台账摘要) | skill/lesson/decision | timeline | archive | staged(草稿)",
+            description: "facts(默认) | plan(查之前打算做什么) | error(错误台账摘要) | skill/lesson/decision | timeline | archive | staged(草稿)",
           },
         },
         required: ["query"],
       },
       output: textOutput,
-      async execute(args) {
+      async execute(args, exec) {
         try {
           const store = await ensureStore(config);
           const query = String(args.query ?? "").trim();
@@ -4418,9 +4678,31 @@ function applyInner(ctx) {
           // 2026-11-17（A7）：skill/lesson/decision 现在有真实数据源（草稿/台账/predicate），空查询列目录才有意义
           const listMode = ["timeline", "archive", "staged", "skill", "lesson", "decision"].includes(mode);
           if (!query && !listMode) return JSON.stringify({ ok: true, count: 0, linked: [], items: [] });
-          const hits = await store.search(query, args.scope, Number(args.limit) || 6, mode);
+          const take = Math.min(Math.max(Number(args.limit) || 12, 1), 50);
+          const scopes = searchScopesFor(store, exec?.agent, args.scope);
+          let hits;
+          if (scopes.length === 1) {
+            hits = await store.search(query, scopes[0], take, mode);
+          } else {
+            const settled = await Promise.allSettled(scopes.map((s) => store.search(query, s, take, mode)));
+            const rejected = settled.filter((r) => r.status === "rejected");
+            if (rejected.length > 0) {
+              log("检索部分 scope 失败：", rejected.map((r) => String(r.reason?.message ?? r.reason)));
+            }
+            const parts = settled.filter((r) => r.status === "fulfilled").map((r) => r.value);
+            if (parts.length === 0) {
+              const error = new Error("all search scopes failed");
+              error.code = "ALL_SCOPES_FAILED";
+              throw error;
+            }
+            hits = mergeHits(parts, take, listMode);
+          }
+          // 2026-11-19（降噪 B）：工具侧也应用绝对相关度下限，不再硬凑条数；
+          // 但意图记忆是「问计划时给全」的目标本身，它的 rel 天然低，不受这条线管（同 C2）
+          const toolMinRel = Number(loadConfig().toolMinRel ?? 0.22);
+          if (toolMinRel > 0) hits = hits.filter((h) => h.kind === "intent" || Number(h.score) >= toolMinRel);
           const expand = String(args.expand ?? "").toLowerCase() === "true";
-          const linked = expand ? store.searchRelated(hits, 5) : [];
+          const linked = expand ? await store.searchRelated(hits, 5, undefined, query) : [];
           // 2026-11-10：工具检索改为纯读（不再 touch）；2026-11-17（T0）后连注入也不写分，
           // 只有 memory_get 取原文才计访问（受 recallWriteback 控制）
           log("检索", { len: query.length, hits: hits.length, linked: linked.length });
@@ -4444,13 +4726,14 @@ function applyInner(ctx) {
               created_at: h.created_at ? iso(h.created_at) : undefined,
               score: h.score,
               ...(h.mtype ? { mtype: h.mtype } : {}),
+              ...(h.kind && h.kind !== "fact" ? { kind: h.kind } : {}),
               ...(h.stage && h.stage !== "active" ? { stage: h.stage } : {}),
               ...(h.summary ? { summary: String(h.summary).slice(0, 120) } : {}),
             })),
           });
         } catch (error) {
           log("检索失败：", String(error?.message ?? error));
-          return JSON.stringify({ ok: false, code: "SEARCH_FAILED", message: String(error?.message ?? error) });
+          return JSON.stringify({ ok: false, code: error?.code ?? "SEARCH_FAILED", message: String(error?.message ?? error) });
         }
       },
     });
@@ -4931,6 +5214,15 @@ function applyInner(ctx) {
             queues: { pending_review: store.listPending(100).length, extract_failed: Number(failed) },
             weekly,
             index,
+            budget: store.budgetState(),
+            security: {
+              plaintextKey: Boolean(loadConfig().extractor?.apiKey && !loadConfig().extractor?.apiKeyEnv),
+              apiTokenEnabled: Boolean(process.env.DSH_MEMORY_API_TOKEN),
+              apiKeyConfigured: (() => {
+                const ex = loadConfig().extractor ?? {};
+                return Boolean(process.env.DSH_MEMORY_API_KEY || (ex.apiKeyEnv ? process.env[ex.apiKeyEnv] : "") || ex.apiKey);
+              })(),
+            },
             paths: { root: store.base, db: join(store.base, "index", "memory.db"), log: LOG_FILE },
           };
           return JSON.stringify(out);
@@ -5185,6 +5477,7 @@ function applyInner(ctx) {
           mode: { type: "string", description: "rebuild 用：vec | fts | link | decay | archive | tombstone | all；subject-normalize 用：dry-run（默认）| apply" },
           replay_mode: { type: "string", description: "replay 用：dry-run（默认，只列候选）| run" },
           days: { type: "string", description: "journal 用：看最近几天，默认 1" },
+          dry: { type: "string", description: "rebuild 用：true 只出计划不执行" },
         },
         required: ["action"],
       },
@@ -5209,7 +5502,13 @@ function applyInner(ctx) {
         }
         if (a === "decay-dry") return callCollected("memory_decay", args, exec, { action: "dry-run" });
         if (a === "decay-apply") return callCollected("memory_decay", args, exec, { action: "apply" });
-        if (a === "rebuild") return callCollected("memory_reindex", args, exec, { mode: args.mode ?? "all" });
+        if (a === "rebuild") {
+          const dry = String(args.dry ?? "").toLowerCase() === "true";
+          if (dry) {
+            return JSON.stringify({ ok: true, dryRun: true, mode: String(args.mode ?? "all"), plan: store.indexStats() });
+          }
+          return callCollected("memory_reindex", args, exec, { mode: args.mode ?? "all" });
+        }
         if (a === "extract") return callCollected("memory_extract", args, exec);
         if (a === "journal") return JSON.stringify({ ok: true, ...store.journal(Number(args.days) || 1) });
         if (a === "replay") {
@@ -5409,12 +5708,13 @@ function applyInner(ctx) {
           for (const r of rows ?? []) if (r?.id && !seen.has(r.id)) { rawMerged.push(r); seen.add(r.id); }
         };
         // 2026-11-13（S6）：检索分两路——global 与当前工作区；不再全库混检
-        pushUnique(await store.search(query, "global", cfg.hits));
-        if (wsScope) pushUnique(await store.search(query, wsScope, cfg.hits));
+        for (const s of searchScopesFor(store, agent)) {
+          pushUnique(await store.search(query, s, cfg.hits));
+        }
         rawMerged.sort((a, b) => Number(b.rel ?? 0) - Number(a.rel ?? 0));
         const raw = rawMerged;
         // 2026-11-13（S2）：注入侧降噪——archived 不进注入、低于相关度下限的丢、auto 类单轮限条。
-        const relMin = Number(cfg.hitMinRel ?? 0.12);
+        const relMin = Number(cfg.hitMinRel ?? 0.28);
         const autoMax = Math.max(0, Number(cfg.autoMaxPerTurn ?? 3));
         let autoUsed = 0;
         // 2026-11-17（T0）：分因计数——全被挡掉时才知道是哪条阈值/配额在起作用
@@ -5425,7 +5725,8 @@ function applyInner(ctx) {
             return false;
           }
           const rel = Number(h.rel);
-          if (relMin > 0 && Number.isFinite(rel) && rel < relMin) {
+          // 2026-11-19（C2）：意图查询时 intent 命中不受注入下限约束（§2.5「要给全」）
+          if (relMin > 0 && Number.isFinite(rel) && rel < relMin && h.kind !== "intent") {
             dropped.relMin += 1;
             return false;
           }
@@ -5438,7 +5739,10 @@ function applyInner(ctx) {
           }
           return true;
         });
-        log("pre-step", { turn, query: query.slice(0, 30), hits: hits.length, raw: raw.length, gate: cfg.gate });
+        // 2026-11-19（fixpack）：两路合并后按 cfg.hits 再截一次，避免 24 条候选绕过「每轮最多 12 条」。
+        const cap = Math.max(1, Number(cfg.hits) || 12);
+        const capped = hits.length > cap ? hits.slice(0, cap) : hits;
+        log("pre-step", { turn, query: query.slice(0, 30), hits: capped.length, raw: raw.length, gate: cfg.gate });
         if (hits.length === 0) {
           // 2026-11-17（T0）：0 命中不再沉默 return——分因记流水，并回一行空态说明（不占注入配额）
           const rawN = raw?.length ?? 0;
@@ -5472,17 +5776,17 @@ function applyInner(ctx) {
 
         seenTurns.add(key);
         if (cfg.gate === "shadow") {
-          log("shadow：本可注入（未注入）", hits.length);
+          log("shadow：本可注入（未注入）", capped.length);
           return decision;
         }
 
         lastQuery.set(sessionId, query);
         store.markInjected(sessionId, turn);
-        const related = store.searchRelated(hits, Math.max(Number(cfg.link?.expandTop) || 2, 0));
+        const related = await store.searchRelated(capped, Math.max(Number(cfg.link?.expandTop) || 2, 0), undefined, query);
         // 2026-11-17（T0）：注入不再写分。原来是「注入即 touch(top3, 0.5)」——曝光就涨排行，
         // 排序被自己的注入放大。现在只记 meta（本回合注入过的 id/shortId，键 injected:<session>:<turn>），
         // 下一轮 pre-step 由 settleAdoption 回看：文本里真出现才 used_count+1 / adopted=1，没出现不记分。
-        recordInjection(store, sessionId, turn, hits);
+        recordInjection(store, sessionId, turn, capped);
         let activeN;
         try {
           activeN = store.activeCount();
@@ -5490,7 +5794,7 @@ function applyInner(ctx) {
           activeN = undefined;
         }
         const droppedByFilter = Object.values(dropped).reduce((a, b) => a + (Number(b) || 0), 0);
-        const text = formatHits(hits, cfg, related, { active: activeN, dropped: droppedByFilter });
+        const text = formatHits(capped, cfg, related, { active: activeN, dropped: droppedByFilter });
         // 2026-11-13（S3）：开工预检——台账里有同类历史教训才带一行，不占命中额度
         let injectText = text;
         try {
@@ -5541,7 +5845,7 @@ function applyInner(ctx) {
   log("apply() 完成");
 }
 
-export { DEFAULT_CONFIG, MemoryStore, formatHits, migrateLegacy, verifyMigration };
+export { DEFAULT_CONFIG, MemoryStore, formatHits, escapeMemoryText, searchScopesFor, mergeHits, migrateLegacy, verifyMigration };
 // 2026-11-17（T2）：睡眠调度自检钩子（笔记里用它们跑门闸/一轮作业的断言，不对外承诺稳定）
 export { sleepGate, sleepPass, dbVersion, jobsUpsert, jobGet };
 // 2026-11-17（A5）：修完留给验收的钩子——采纳文本兜底、/diag 单注册与 payload 合并都能单测

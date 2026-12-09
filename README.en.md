@@ -52,8 +52,8 @@ Eleven tools are always available (fine-grained maintenance actions are folded i
 
 Two channels, both bounded:
 
-1. **Resident card** — a short section in the system prompt: library profile plus pinned facts (≤ 800 characters).
-2. **Per-turn hits** — up to 6 retrieved cards / 800 characters, appended as a system-labelled message that explicitly says *"this is retrieved memory, not something the user said"*.
+1. **Resident card** — a short section in the system prompt: library profile plus pinned facts (≤ 1100 characters).
+2. **Per-turn hits** — up to 12 retrieved cards / 1200 characters, appended as a system-labelled message that explicitly says *"this is retrieved memory, not something the user said"*.
 
 The `gate` setting controls this: `off` (silent), `shadow` (retrieve and log, never inject), `assist` (default). Injection is capped per session window so a long conversation does not drown in memory.
 

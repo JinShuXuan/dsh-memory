@@ -47,7 +47,7 @@ window.__ModuleLoader__.load({
             try {
               const res = await fetch(base + "/diag", {
                 method: "GET",
-                headers: { accept: "application/json" },
+                headers: { accept: "application/json", "x-dsh-memory-panel": "1" },
                 credentials: "same-origin",
               });
               let json = null;
@@ -76,7 +76,7 @@ window.__ModuleLoader__.load({
         const res = await fetch(base + path, {
           method,
           credentials: "same-origin",
-          headers: body ? { "content-type": "application/json" } : { accept: "application/json" },
+          headers: body ? { "content-type": "application/json", "x-dsh-memory-panel": "1" } : { accept: "application/json", "x-dsh-memory-panel": "1" },
           body: body ? JSON.stringify(body) : undefined,
         });
         let json = null;
@@ -114,7 +114,7 @@ window.__ModuleLoader__.load({
           const res = await fetch(String(base || apiBase || API_BASES[0]) + "/diag", {
             method: "GET",
             credentials: "same-origin",
-            headers: { accept: "application/json" },
+            headers: { accept: "application/json", "x-dsh-memory-panel": "1" },
             cache: "no-store",
           });
           if (!res.ok) return null;
@@ -175,7 +175,7 @@ window.__ModuleLoader__.load({
         retry: "重试", refresh: "刷新", loading: "加载中…", empty: "没有数据", failed2: "失败",
         save: "保存", saving: "保存中…", saved: "已保存", restart: "保存后需重启 DSH 才生效",
         search: "搜索", prev: "上一页", next: "下一页", close: "收起", detail: "详情",
-        tabs: { overview: "概览", browse: "浏览", review: "审批", maintenance: "维护", config: "配置", log: "日志" },
+        tabs: { overview: "概览", sources: "数据源", browse: "浏览", review: "审批", maintenance: "维护", config: "配置", log: "日志" },
       };
 
       // ── 原子组件 ───────────────────────────────────────────────────────────
@@ -233,6 +233,39 @@ window.__ModuleLoader__.load({
               h("span", { style: { width: 44, textAlign: "right", fontVariantNumeric: "tabular-nums" } }, n(r[valueKey])),
             ),
           ),
+        );
+      }
+
+      /** 进度条：value/max，封顶 100%。 */
+      function Meter(props) {
+        const val = Number(props?.value) || 0;
+        const max = Number(props?.max) || 0;
+        const pct = max > 0 ? Math.max(0, Math.min(100, Math.round((val / max) * 100))) : 0;
+        return h(
+          "div",
+          { style: { height: 6, borderRadius: 999, background: S.soft2, overflow: "hidden", marginTop: 6 } },
+          h("div", { style: { width: `${pct}%`, height: "100%", borderRadius: 999, background: props?.tone || "var(--accent,#4c8dff)" } }),
+        );
+      }
+
+      /** 一行命令 + 复制按钮：Key 只放环境变量，面板不落盘。 */
+      function CopyCmd(props) {
+        const text = String(props?.text || "");
+        const [msg, setMsg] = React.useState("");
+        const copy = async () => {
+          try {
+            await navigator.clipboard.writeText(text);
+            setMsg("已复制");
+          } catch {
+            setMsg("复制失败");
+          }
+          setTimeout(() => setMsg(""), 1800);
+        };
+        return h(
+          "div",
+          { style: { ...S.row, gap: 6, flexWrap: "nowrap" } },
+          h("code", { style: { ...S.input, flex: "1 1 240px", fontFamily: "ui-monospace, Consolas, monospace", fontSize: 12, whiteSpace: "nowrap", overflowX: "auto" } }, text),
+          h(Btn, { onClick: () => void copy() }, msg || "复制"),
         );
       }
 
@@ -372,7 +405,7 @@ window.__ModuleLoader__.load({
 
       // ── 概览 ───────────────────────────────────────────────────────────────
       function Overview(props) {
-        const { p } = props || {};
+        const { p, onGoto } = props || {};
         const s = p.stats || {};
         const c = s.counts || {};
         const subj = Array.isArray(s.subjects) ? s.subjects : [];
@@ -393,16 +426,19 @@ window.__ModuleLoader__.load({
           ),
           h(Card, null,
             h("div", { style: { ...S.row, justifyContent: "space-between" } },
-              h("strong", null, "记忆注入配额"),
-              q ? h(Dim, null, q.remaining == null ? "不限次数" : `剩余 ${n(q.remaining)} 次`) : null,
+              h("strong", null, "注入配额"),
+              q ? h(Dim, null, q.remaining == null ? "本轮不限次数" : `剩余 ${n(q.remaining)} 次`) : null,
             ),
             q
-              ? h("div", { style: { ...S.row, marginTop: 6, fontSize: 12 } },
-                  h("span", { style: q.remaining === 0 ? S.danger : S.ok }, `记忆注入 ${n(q.used)}/${n(q.cap)}（窗口 ${n(q.window)} 轮）`),
-                  h("span", { style: S.dim }, "·"),
-                  h(Dim, null, `最近活跃会话 ${String(q.session || "").slice(-8) || "—"} · 当前第 ${n(q.turn)} 轮`),
+              ? h("div", null,
+                  h(Meter, { value: Number(q.used) || 0, max: Number(q.cap) || 0, tone: q.remaining === 0 ? "var(--danger,#e05252)" : "var(--accent,#4c8dff)" }),
+                  h("div", { style: { ...S.row, marginTop: 6, fontSize: 12 } },
+                    h("span", { style: q.remaining === 0 ? S.danger : S.ok }, `已注入 ${n(q.used)}/${n(q.cap)} 条（窗口 ${n(q.window)} 轮）`),
+                    h("span", { style: S.dim }, "·"),
+                    h(Dim, null, `计数会话：${q.session || "—"} · 第 ${n(q.turn)} 轮`),
+                  ),
                 )
-              : h(Dim, null, "记忆注入 0/上限（窗口 — 轮）：session_state 里还没有注入记录"),
+              : h(Dim, null, "还没有注入记录：session_state 为空，配额从当前会话开始累计"),
           ),
           h(Card, null,
             h("div", { style: { ...S.row, justifyContent: "space-between" } },
@@ -416,6 +452,24 @@ window.__ModuleLoader__.load({
               h("span", { style: S.dim }, "·"),
               h("span", null, `注入闸门：${s.gate || "—"}`),
             ),
+          ),
+          h(Card, null,
+            h("div", { style: { ...S.row, justifyContent: "space-between" } },
+              h("strong", null, "预算与 Key"),
+              s.security?.apiKeyConfigured
+                ? h(Dim, null, "Key 已配置（环境变量）")
+                : onGoto
+                  ? h(Btn, { onClick: () => onGoto("config"), style: { padding: "2px 8px" } }, "去配置 Key →")
+                  : h(Dim, null, "Key 未配置"),
+            ),
+            h("div", { style: { ...S.row, marginTop: 6, fontSize: 12 } },
+              h("span", null, s.budget ? `本月 ¥${Number(s.budget.used || 0).toFixed(3)} / ¥${Number(s.budget.limit || 0).toFixed(0)}` : "预算未知"),
+              h("span", { style: S.dim }, "·"),
+              h("span", null, s.security?.plaintextKey ? "旧明文 Key 仍在" : "无明文 Key"),
+              h("span", { style: S.dim }, "·"),
+              h("span", null, s.security?.apiTokenEnabled ? "API token 已启用" : "API token 未启用"),
+            ),
+            s.budget ? h(Meter, { value: Number(s.budget.used) || 0, max: Number(s.budget.limit) || 0, tone: "var(--success,#3aa675)" }) : null,
           ),
           h(Card, null, h("div", { style: { fontWeight: 600, marginBottom: 8 } }, "主语分布（Top 10）"),
             h(Bars, { items: subj, labelKey: "subject", valueKey: "count", empty: "还没有主语统计" })),
@@ -689,8 +743,10 @@ window.__ModuleLoader__.load({
 
       // ── 维护 ───────────────────────────────────────────────────────────────
       const MAINT_ACTIONS = [
+        { key: "rebuild-dry", label: "重建索引（预览）", confirm: "", warn: "只读：返回索引统计，不写库" },
+        { key: "decay-dry", label: "遗忘扫描（预览）", confirm: "", warn: "dry-run：只返回将受影响的条数，不改权重" },
         { key: "rebuild", label: "重建索引（全量）", confirm: "重建记忆库索引？可能耗时数分钟。", warn: "调用 store.reconcile()：重建 FTS/向量/关联" },
-        { key: "decay", label: "遗忘扫描（直接生效）", confirm: "执行遗忘扫描？会直接修改记忆权重/归档，无法撤销。", warn: "后端未提供 dry-run，按钮即真执行" },
+        { key: "decay", label: "遗忘扫描（直接生效）", confirm: "执行遗忘扫描？会直接修改记忆权重/归档，无法撤销。", warn: "直接改权重/归档，无法撤销" },
         { key: "cleantrash", label: "清理回收站（30 天前）", confirm: "清理回收站里 30 天前的内容？不可恢复。", warn: "" },
       ];
 
@@ -757,6 +813,8 @@ window.__ModuleLoader__.load({
         const [schema, setSchema] = React.useState([]);
         const [draft, setDraft] = React.useState({});
         const [notice, setNotice] = React.useState("");
+        const [security, setSecurity] = React.useState(null);
+        const [keyReady, setKeyReady] = React.useState(false);
 
         const load = React.useCallback(async () => {
           setPhase("loading");
@@ -765,6 +823,8 @@ window.__ModuleLoader__.load({
             const r = await call("/config");
             setSchema(Array.isArray(r?.schema) ? r.schema : []);
             setDraft(r?.config || {});
+            setSecurity(r?.security || null);
+            setKeyReady(Boolean(r?.security?.apiKeyConfigured));
             setPhase("ready");
           } catch (error) {
             setErr(error);
@@ -794,6 +854,19 @@ window.__ModuleLoader__.load({
           }
         };
 
+        const openEnv = async () => {
+          try {
+            const r = await call("/open-env", "POST");
+            if (!r?.ok) {
+              setNotice("打开失败：" + (r?.code || r?.message || "未知"));
+              return;
+            }
+            setNotice("已打开「环境变量」窗口：上半部分用户变量 → 新建 → 变量名 DSH_MEMORY_API_KEY → 变量值粘贴 Key → 确定，然后完全退出并重启 DSH。");
+          } catch (error) {
+            setNotice("打开失败：" + (error?.message || error));
+          }
+        };
+
         const save = async () => {
           setNotice(T.saving);
           const patch = {};
@@ -807,7 +880,7 @@ window.__ModuleLoader__.load({
           try {
             const r = await call("/config", "POST", patch);
             setDraft(r?.config || draft);
-            setNotice(T.saved + "。" + (r?.restartRequired ? T.restart : ""));
+            setNotice(T.saved + (r?.plaintextKeyWritten ? "；Key 已写入 config.json（明文，0600）" : "") + "。" + (r?.restartRequired ? T.restart : ""));
           } catch (error) {
             setNotice("失败：" + (error?.message || error));
           }
@@ -815,25 +888,70 @@ window.__ModuleLoader__.load({
 
         return h(StateBlock, { phase, error: err, onRetry: load },
           h("div", { style: { display: "flex", flexDirection: "column", gap: 10 } },
-            h(Dim, null, "带说明的项鼠标悬停可看提示；密钥类字段只显示占位符，留空或保持占位符即保留服务器上的原值，不会被掩码覆盖。"),
+            h(Dim, null, "改动保存后生效；每个字段下方灰字是说明。API Key 可直接在下面填，保存后写进 config.json（0600）；环境变量 DSH_MEMORY_API_KEY 优先。"),
+            security
+              ? h(Card, null,
+                  h("div", { style: { fontSize: 13, fontWeight: 600, marginBottom: 6 } }, "安全与 Key"),
+                  h("div", { style: { display: "flex", flexDirection: "column", gap: 6 } },
+                    h("div", { style: S.row },
+                      h("span", { style: { ...(keyReady ? S.ok : S.danger), fontSize: 12 } }, keyReady ? "Key 已配置" : "Key 未配置"),
+                      security?.plaintextKey ? h("span", { style: { ...S.danger, fontSize: 12 } }, "· 配置文件里有明文 Key") : null,
+                    ),
+                    h(Dim, null, "推荐把 Key 放 Windows 环境变量（DSH 启动时读取）："),
+                    h("div", { style: S.row },
+                      h(Btn, { onClick: () => void openEnv() }, "打开环境变量设置"),
+                      h(Dim, null, "点开后：新建 → 变量名 DSH_MEMORY_API_KEY → 粘贴 Key → 确定 → 重启 DSH"),
+                    ),
+                    h(Dim, null, "或者把这一行复制到 PowerShell 里运行（需要会开终端，不熟就用上面的按钮）："),
+                    h(CopyCmd, { text: `setx ${getPath(draft, "extractor.apiKeyEnv") || "DSH_MEMORY_API_KEY"} "sk-..."` }),
+                    h(Dim, null, security.apiTokenEnabled ? "API token：已启用；无 Origin 调用需 x-dsh-memory-token。" : "API token：未启用。"),
+                  ),
+                )
+              : null,
             groups.map((g) => h(Card, { key: g.name },
               h("div", { style: { fontSize: 13, fontWeight: 600, marginBottom: 6 } }, g.name),
-              h("div", { style: { display: "flex", flexDirection: "column", gap: 6 } },
+              h("div", { style: { display: "flex", flexDirection: "column", gap: 8 } },
                 g.items.map((f) => {
                   const value = getPath(draft, f.key);
                   const secret = isSecretField(f);
                   const masked = secret && looksMasked(value);
-                  return h("div", { key: f.key, style: { ...S.row, alignItems: "flex-start" } },
+                  const envName = getPath(draft, "extractor.apiKeyEnv") || "DSH_MEMORY_API_KEY";
+                  return h("div", { key: f.key, style: { display: "flex", alignItems: "flex-start", gap: 10, flexWrap: "wrap" } },
                     h("label", { title: f.desc || "", style: { width: 200, flex: "0 0 200px", fontSize: 12, opacity: 0.85, paddingTop: 4 } }, f.label || f.key),
-                    f.type === "bool"
-                      ? h("input", { type: "checkbox", checked: Boolean(value), onChange: (e) => setDraft((d) => setPath({ ...d }, f.key, e.target.checked)) })
-                      : h("input", {
-                          type: secret ? "password" : "text",
-                          style: { ...S.input, flex: "1 1 220px" },
-                          value: masked ? "" : value ?? "",
-                          placeholder: masked ? value : f.desc || "",
-                          onChange: (e) => setDraft((d) => setPath({ ...d }, f.key, e.target.value)),
-                        }),
+                    f.key === "extractor.apiKey"
+                      ? h("div", { style: { flex: "1 1 260px", display: "flex", flexDirection: "column", gap: 4 } },
+                          h("div", { style: { ...S.row, flexWrap: "nowrap" } },
+                            h("input", {
+                              type: "password",
+                              style: { ...S.input, flex: "1 1 200px", minWidth: 0 },
+                              value: masked ? "" : value ?? "",
+                              placeholder: masked ? value : "sk-... 直接粘贴，保存后生效",
+                              onChange: (e) => setDraft((d) => setPath({ ...d }, f.key, e.target.value)),
+                            }),
+                            masked ? h("span", { style: { ...S.ok, fontSize: 12 } }, "已存 Key") : null,
+                          ),
+                          h("div", { style: { ...S.row, gap: 6, fontSize: 11 } },
+                            h("span", { style: S.dim }, keyReady ? "当前生效：环境变量优先，其次 config.json" : "未配置（也可以点上方「打开环境变量设置」用环境变量）"),
+                            masked ? h(Btn, { danger: true, style: { padding: "1px 8px", fontSize: 11 }, onClick: () => setDraft((d) => setPath({ ...d }, f.key, "")) }, "清空已存 Key") : null,
+                          ),
+                          h("span", { style: { ...S.dim, fontSize: 11 } }, "填在这里 = 明文存 config.json（0600）；不填就走环境变量。"),
+                        )
+                      : f.type === "bool"
+                        ? h("label", { style: { ...S.row, gap: 6, cursor: "pointer", flex: "1 1 220px", paddingTop: 2 } },
+                            h("input", { type: "checkbox", checked: Boolean(value), style: { accentColor: "var(--accent,#4c8dff)" }, onChange: (e) => setDraft((d) => setPath({ ...d }, f.key, e.target.checked)) }),
+                            h("span", { style: { fontSize: 12, opacity: 0.75 } }, value ? "开" : "关"),
+                          )
+                        : h("div", { style: { flex: "1 1 260px", display: "flex", flexDirection: "column", gap: 3 } },
+                            h("input", {
+                              type: f.type === "number" ? "number" : "text",
+                              step: f.type === "number" ? "any" : undefined,
+                              style: { ...S.input, width: "100%", minWidth: 0 },
+                              value: masked ? "" : value ?? "",
+                              placeholder: masked ? value : f.desc || "",
+                              onChange: (e) => setDraft((d) => setPath({ ...d }, f.key, e.target.value)),
+                            }),
+                            f.desc ? h("span", { style: { ...S.dim, fontSize: 11, lineHeight: 1.4 } }, f.desc) : null,
+                          ),
                     f.type === "dir" ? h(Btn, { onClick: () => void pick(f) }, "选择…") : null,
                   );
                 }),
@@ -859,8 +977,130 @@ window.__ModuleLoader__.load({
         );
       }
 
+      // ── 数据源 ─────────────────────────────────────────────────────────────
+      // 2026-12-09：把「库里有啥、错在哪、沉淀了哪些套路、对外有哪些接口」摊成一页。
+      const ENDPOINTS = [
+        ["GET", "/stats", "总计数与注入配额"],
+        ["GET", "/overview", "本页数据源汇总"],
+        ["POST", "/list", "事实分页"],
+        ["POST", "/browse", "按模式浏览"],
+        ["POST", "/pin", "置顶 / 取消"],
+        ["GET", "/pending", "待审队列"],
+        ["POST", "/approve", "采纳待审"],
+        ["POST", "/reject", "驳回待审"],
+        ["POST", "/staged-approve", "采纳 staged 单条"],
+        ["POST", "/staged-approve-high", "采纳高置信 staged"],
+        ["POST", "/delete", "软删"],
+        ["POST", "/restore", "恢复"],
+        ["POST", "/maintenance", "衰减 / 重建 / 归档"],
+        ["GET", "/config", "读配置"],
+        ["POST", "/config", "存配置"],
+        ["GET", "/diag", "挂载诊断"],
+      ];
+
+      function SourceTile(props) {
+        const { s } = props || {};
+        return h("div", { style: { ...S.card, padding: "8px 10px", minWidth: 132, flex: "1 1 132px" } },
+          h("div", { style: { fontSize: 11, opacity: 0.7 } }, s.label),
+          h("div", { style: { fontSize: 20, fontWeight: 650, fontVariantNumeric: "tabular-nums" } }, String(s.count ?? 0)),
+          h("div", { style: { fontSize: 11, opacity: 0.6, marginTop: 2 } }, s.desc),
+        );
+      }
+
+      function SectionTitle(props) {
+        return h("div", { style: { fontSize: 12, fontWeight: 650, opacity: 0.85, margin: "14px 0 6px" } }, props?.children);
+      }
+
+      function Sources() {
+        const [data, setData] = React.useState(null);
+        const [err, setErr] = React.useState("");
+        const [busy, setBusy] = React.useState(false);
+        const load = React.useCallback(async () => {
+          setBusy(true);
+          setErr("");
+          try {
+            const r = await call("/overview");
+            setData(r?.data ?? r);
+          } catch (e) {
+            setErr(String(e?.message || e));
+          } finally {
+            setBusy(false);
+          }
+        }, []);
+        React.useEffect(() => {
+          load();
+        }, [load]);
+
+        if (err) return h("div", { style: { ...S.dim, padding: 16 } }, `读取失败：${err}`,
+          h("div", { style: { marginTop: 8 } }, h(Btn, { onClick: load }, T.retry)));
+        if (!data) return h("div", { style: { ...S.dim, padding: 16 } }, busy ? T.loading : T.empty);
+
+        const sources = data.sources || [];
+        const errors = data.errors || {};
+        const skills = data.skills || {};
+        const modes = data.modes || {};
+        const subjects = data.subjects || [];
+
+        return h("div", { style: { display: "flex", flexDirection: "column", gap: 4 } },
+          h("div", { style: { ...S.row, justifyContent: "space-between" } },
+            h("div", { style: { ...S.dim } }, `根目录 ${data.root || ""}｜闸门 ${data.gate || ""}`),
+            h(Btn, { onClick: load, disabled: busy }, busy ? T.loading : T.refresh)),
+
+          h(SectionTitle, null, "一、数据源"),
+          h("div", { style: { ...S.row, flexWrap: "wrap", gap: 8 } }, sources.map((s) => h(SourceTile, { key: s.key, s }))),
+
+          h(SectionTitle, null, "二、错误台账（按 hits 排序）"),
+          h("div", { style: { ...S.row, gap: 8, flexWrap: "wrap" } },
+            h(SourceTile, { s: { label: "总计", count: errors.total, desc: "全部记录" } }),
+            h(SourceTile, { s: { label: "已诊断", count: errors.diagnosed, desc: "有根因或教训" } }),
+            h(SourceTile, { s: { label: "未诊断", count: errors.undiagnosed, desc: "只计数，不写回" } }),
+            h(SourceTile, { s: { label: "高频 Top", count: (errors.top || [])[0]?.hits ?? 0, desc: "单条最高命中" } })),
+          (errors.top || []).length
+            ? h("div", { style: { ...S.card, padding: 0, marginTop: 6 } },
+                (errors.top || []).map((r) => h("div", {
+                  key: r.id,
+                  style: { ...S.row, gap: 8, padding: "6px 10px", borderBottom: S.line?.borderBottom ?? "1px solid rgba(127,127,127,.18)", alignItems: "center" },
+                },
+                  h("span", { style: { ...S.soft2, padding: "0 6px", borderRadius: 6, fontSize: 11, fontVariantNumeric: "tabular-nums" } }, `hits ${r.hits}`),
+                  h("span", { style: { flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, r.what),
+                  h("span", { style: { fontSize: 11, opacity: r.undiagnosed ? 0.55 : 0.85, maxWidth: 260, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, r.undiagnosed ? "未诊断" : r.lesson || "—"),
+                )))
+            : h("div", { style: { ...S.dim, padding: "6px 2px" } }, "台账为空"),
+
+          h(SectionTitle, null, `三、skill 经验（${skills.count ?? 0} 份草稿）`),
+          (skills.items || []).length
+            ? h("div", { style: { ...S.card, padding: 0 } },
+                (skills.items || []).map((d, i) => h("div", {
+                  key: `${d.title}-${i}`,
+                  style: { ...S.row, gap: 8, padding: "6px 10px", borderBottom: i === (skills.items.length - 1) ? "none" : "1px solid rgba(127,127,127,.18)" },
+                },
+                  h("span", { style: { flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, d.title || "（无标题）"),
+                  h("span", { style: { ...S.dim, fontSize: 11 } }, d.status || "—"),
+                  h("span", { style: { fontSize: 11, fontVariantNumeric: "tabular-nums" } }, `ok ${d.ok} / fail ${d.fail}`),
+                )))
+            : h("div", { style: { ...S.dim, padding: "6px 2px" } }, "还没有草稿：同一条弯路复现 3 次且写了根因才会起草"),
+
+          h(SectionTitle, null, "四、分类"),
+          h("div", { style: { ...S.row, gap: 6, flexWrap: "wrap" } },
+            Object.entries(modes).map(([k, v]) => h("span", { key: `m-${k}`, style: { ...S.soft2, padding: "2px 8px", borderRadius: 999, fontSize: 11 } }, `${k} ${v}`))),
+          h("div", { style: { ...S.row, gap: 6, flexWrap: "wrap", marginTop: 6 } },
+            subjects.map((r) => h("span", { key: `s-${r.subject}`, style: { ...S.soft2, padding: "2px 8px", borderRadius: 999, fontSize: 11 } }, `${r.subject} ${r.count}`))),
+
+          h(SectionTitle, null, "五、接口"),
+          h("div", { style: { ...S.card, padding: 0 } },
+            ENDPOINTS.map(([m, p, d], i) => h("div", {
+              key: p + m,
+              style: { ...S.row, gap: 8, padding: "5px 10px", borderBottom: i === ENDPOINTS.length - 1 ? "none" : "1px solid rgba(127,127,127,.18)" },
+            },
+              h("span", { style: { ...S.soft2, padding: "0 6px", borderRadius: 6, fontSize: 11, minWidth: 62, textAlign: "center" } }, m),
+              h("code", { style: { fontSize: 11.5 } }, `/api/dsh-memory${p}`),
+              h("span", { style: { ...S.dim, fontSize: 11, marginLeft: "auto" } }, d),
+            ))),
+        );
+      }
+
       // ── 外壳 ───────────────────────────────────────────────────────────────
-      const TABS = ["overview", "browse", "review", "maintenance", "config", "log"];
+      const TABS = ["overview", "sources", "browse", "review", "maintenance", "config", "log"];
 
       function StatusBar(props) {
         const { p } = props || {};
@@ -914,7 +1154,8 @@ window.__ModuleLoader__.load({
           ),
           p.phase === "error" ? null : h(StateBlock, { phase: p.phase, error: p.error, onRetry: p.reload },
             h("div", { key: tab, style: { paddingTop: 4 } },
-              tab === "overview" ? h(Overview, { p })
+              tab === "overview" ? h(Overview, { p, onGoto: setTab })
+                : tab === "sources" ? h(Sources, null)
                 : tab === "browse" ? h(Browse, { p })
                 : tab === "review" ? h(Review, null)
                 : tab === "maintenance" ? h(Maintenance, null)

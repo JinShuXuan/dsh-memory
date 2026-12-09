@@ -2,6 +2,30 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+### 新增
+- **设置页可直接填 API Key**：配置页恢复 Key 输入框，保存写入 `config.json`（明文，0600）；取用优先级仍为 `DSH_MEMORY_API_KEY` → `extractor.apiKeyEnv` 指向的变量 → `config.json`，回传一律掩码。
+- **一键打开环境变量设置**：配置页「安全与 Key」新增按钮，点击直接弹出 Windows「环境变量」窗口（`POST /open-env`），并给出「新建 → DSH_MEMORY_API_KEY → 粘贴 → 确定 → 重启」提示。
+
+### 修复
+- **注入内容转义**：`formatHits` 对事实正文/归纳/关联行做 `& < >` 转义；含 `</memory_hits>` 的记忆不再能闭合块边界。
+- **工具侧默认检索范围收紧**：`memory_search` 缺省从「全库并集」改为「global + 当前工作区」；显式 `scope: "all"` 才回到旧行为。
+- **文档默认值漂移**：`hits` 10→12、`hitMinRel` 0.12→0.28、`autoMaxPerTurn` 3→2，README/INTRO/CONFIG/TROUBLESHOOTING 同步。
+- **镜像同步漏文件**：`sync-mirror.ps1` 补 `docs\*`、`README.md`、`README.en.md`、`README.zh-CN.md`、`CHANGELOG.md`、`LICENSE`；镜像不再缺 docs。
+- **staged 自动出口**：`staged.ttlDays`（默认 30 天）到期的草稿自动归档（可恢复，不删）；`archiveStaleStaged` 接进睡眠维护作业。
+- **event_time / valid_until**：`memory_store` 新增 `event_time` 参数，以 `event:` 标签落 md；注入卡片显示事件日期。`valid_until` 同时落成 `expires_at`，冲突裁决与过期降权可直接用。
+- **中文单字查询**：索引侧没有单字 token，`search()` 对单字中文查询补 `LIKE` 回退，不再查不到「肉」这类词。
+- **无向量冲突裁决**：没有 embedder 时用词项 Jaccard ≥0.8 兜底「同一件事改口」，值变不再两条 active 并存。
+- **健康检查**：`health` 输出带 `budget` 与 `security.plaintextKey`；`index-stats` 增加反向孤儿 `dbMissingMd`；`rebuild dry=true` 只出计划不执行。
+- **面板接口同源校验**：带 `Origin` 的跨站请求 403 `BAD_ORIGIN`；curl/测试无 Origin 时放行。
+- **Key 不再写明文**：面板 POST `extractor.apiKey` 返回 `KEY_ENV_ONLY`；只走 `DSH_MEMORY_API_KEY` / `extractor.apiKeyEnv`，旧文件明文仅兼容读取。
+- **`/api` 可选 token**：设 `DSH_MEMORY_API_TOKEN` 后，无 Origin 的本地调用必须带 `x-dsh-memory-token`；同源浏览器面板不受影响。
+- **设置页同步**：API Key 改为只读状态 + 「清空旧 Key」；新增 `staged.ttlDays`；安全卡显示「旧明文 Key / token 是否启用」。
+
+### 测试
+- 新增 `test/fixpack.mjs`（注入转义 + 默认 scope）与 `test/secondbatch.mjs`（event_time / staged TTL / 单字回退 / 无向量冲突 / health），均纳入 `npm test`；`fresh-install.mjs` 一并纳入测试链；`routes-smoke` 补跨站 403。
+
 ## [0.4.0] - 2026-11-17
 
 ### 新增

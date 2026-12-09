@@ -59,7 +59,7 @@ Also normal: extraction is asynchronous and single-flight. If one extraction is 
 Injection is easy to switch off by accident:
 
 - `gate: "off"` — silent. `gate: "shadow"` — retrieves and logs, injects nothing. Only `"assist"` injects (the default).
-- The per-session window (`sessionInjects` / `sessionInjectWindow`) is spent. The default allows 6 injections per 40-turn window anchored on the **current turn**, so a busy 40-turn stretch goes quiet and then recovers. (Before 2026-11-12 the window was anchored on the last injected turn, which never advanced once the quota was full — long sessions stayed silent forever. Fixed.)
+- The per-session window (`sessionInjects` / `sessionInjectWindow`) is spent. The default allows 20 injections per 40-turn window anchored on the **current turn**, so a busy 40-turn stretch goes quiet and then recovers. (Before 2026-11-12 the window was anchored on the last injected turn, which never advanced once the quota was full — long sessions stayed silent forever. Fixed.)
 - The same query in the same turn is deduplicated — it never injects twice.
 - No hits above the threshold. An empty query deliberately returns zero results (since 2026-11-10) rather than six arbitrary cards.
 
