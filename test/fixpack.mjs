@@ -1,7 +1,7 @@
 // fixpack 回归：注入转义 + 工具侧默认 scope
 // 运行：node test/fixpack.mjs（或 npm test）
 import { strict as A } from "node:assert";
-import { formatHits, searchScopesFor, mergeHits } from "../index.js";
+import { formatHits, searchScopesFor, mergeHits, ruleUsable } from "../index.js";
 
 let pass = 0;
 const ok = (name, fn) => {
@@ -121,6 +121,27 @@ ok("显式 scope 只查该 scope", () => {
 
 ok("无 agent 回退 global", () => {
   A.deepEqual(searchScopesFor(fakeStore, null, undefined), ["global"]);
+});
+
+// 2026-12-09：注入卡片要带「谁·什么关系」，否则裸句子没头没脑
+ok("命中行带 subject·predicate 与显式/自动标记", () => {
+  const out = formatHits(
+    [{ id: "abcdef123456", subject: "user", predicate: "prefers", source_type: "user_explicit", value: "不要堆公式", created_at: Date.now() }],
+    { hitsChars: 1200, link: { enabled: false } },
+  );
+  A.ok(out.includes("user·prefers：不要堆公式"), "应拼出 主语·谓词：内容");
+  A.ok(out.includes("（显式）"), "应标出显式");
+  A.ok(!out.includes("user_explicit"), "不再直接暴露原始 source_type");
+});
+
+// 2026-12-09：硬约束里的半句碎片不该每轮注入
+ok("碎片规则被 ruleUsable 挡掉，完整句保留", () => {
+  for (const bad of ["还要额外输入这些", "不会用啊", "来学新知识的吧", "只有csp", "工业时代2之类的东西"]) {
+    A.equal(ruleUsable(bad), false, `应挡掉：${bad}`);
+  }
+  for (const good of ["不是主线少回答", "代码示例中不要重用前面已用过的变量名"]) {
+    A.equal(ruleUsable(good), true, `应保留：${good}`);
+  }
 });
 
 console.log(`fixpack: ${pass} passed`);

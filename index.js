@@ -3798,10 +3798,11 @@ function refreshCard(store, config) {
   const ruleCfg = config.rules ?? {};
   if (ruleCfg.enabled !== false && typeof store.hardRules === "function") {
     const rules = store.hardRules(Math.max(1, Number(ruleCfg.max) || 10));
-    if (rules.length > 0) {
+    const usable = rules.filter((r) => ruleUsable(r.value));
+    if (usable.length > 0) {
       const each = Math.max(20, Number(ruleCfg.charsEach) || 40);
       lines.push("- 硬约束（用户已定，与本轮无关也必须遵守）：");
-      for (const r of rules) lines.push(`  - ${String(r.value).replace(/\s+/g, " ").slice(0, each)}`);
+      for (const r of usable) lines.push(`  - ${String(r.value).replace(/\s+/g, " ").slice(0, each)}`);
     }
   }
   // 2026-11-13（S4）：已验证套路——active 草稿进常驻卡（≤3 条）
@@ -3821,7 +3822,7 @@ function refreshCard(store, config) {
     log("已验证套路读取失败：", String(error?.message ?? error));
   }
   // 2026-11-13（S1·修复）：pin 放最后——它最容易膨胀，被截断也不该挤掉规则区
-  const pins = store.pinned(12);
+  const pins = store.pinned(12).filter((p) => ruleUsable(p.value));
   if (pins.length > 0) {
     lines.push("- 常驻要点：");
     for (const p of pins) {
@@ -4366,15 +4367,31 @@ function escapeMemoryText(text) {
     .replace(/>/g, "&gt;");
 }
 
+/**
+ * 2026-12-09（可读性）：判断一条 pin/硬约束值是不是「碎片」。
+ * 用户原话里的半句（"还要额外输入这些""不会用啊""工业时代2之类的东西"）不该当规则每轮注入。
+ */
+function ruleUsable(text) {
+  const t = String(text ?? "").replace(/\s+/g, " ").trim();
+  if (t.length < 6) return false;
+  if (/(之类|这些|那些|等等|什么的|什么情况)/.test(t)) return false;
+  if (/[啊吧呢吗呀哈]+$/.test(t)) return false;
+  if (/^(这|那|它|他|她)/.test(t)) return false;
+  return true;
+}
+
 function formatHits(hits, config, related = [], extra = {}) {
   const lines = [`<memory_hits count="${hits.length}" trust="mixed">`];
   let used = lines[0].length;
   let shown = 0; // 2026-11-17（T0）：真正写进提示词的条数（字符预算可能砍尾）
   for (const hit of hits) {
     const when = eventDateOf(hit);
-    const body = escapeMemoryText(String(hit.value ?? "").replace(/\s+/g, " ").slice(0, 80));
+    // 2026-12-09（可读性）：带上「谁·什么关系」，否则裸句子读起来没头没脑
+    const label = [hit.subject, hit.predicate].filter(Boolean).map(String).join("·");
+    const trust = /explicit|user/i.test(String(hit.source_type ?? "")) ? "显式" : "自动";
+    const body = escapeMemoryText(String(hit.value ?? "").replace(/\s+/g, " ").slice(0, 120));
     // 2026-11-13（S7）：过期事实照带但标出来，不静默当现状用
-    const line = `- ${shortId(hit.id)} [${when}] (${escapeMemoryText(hit.source_type)}) ${body}${hit.expired ? "（已过期，仅作参考）" : ""}`;
+    const line = `- ${shortId(hit.id)} [${when}] ${label ? `${escapeMemoryText(label)}：` : ""}${body}（${trust}）${hit.expired ? "（已过期，仅作参考）" : ""}`;
     if (used + line.length + 60 > config.hitsChars) break;
     lines.push(line);
     used += line.length + 1;
@@ -5902,7 +5919,7 @@ function applyInner(ctx) {
   log("apply() 完成");
 }
 
-export { DEFAULT_CONFIG, MemoryStore, formatHits, escapeMemoryText, searchScopesFor, mergeHits, migrateLegacy, verifyMigration };
+export { DEFAULT_CONFIG, MemoryStore, formatHits, escapeMemoryText, searchScopesFor, mergeHits, migrateLegacy, verifyMigration, ruleUsable };
 // 2026-11-17（T2）：睡眠调度自检钩子（笔记里用它们跑门闸/一轮作业的断言，不对外承诺稳定）
 export { sleepGate, sleepPass, dbVersion, jobsUpsert, jobGet };
 // 2026-11-17（A5）：修完留给验收的钩子——采纳文本兜底、/diag 单注册与 payload 合并都能单测
