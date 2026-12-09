@@ -5,6 +5,7 @@
 ## [Unreleased]
 
 ### 新增
+- **环境画像层**：注入块新增 `环境画像` 一行（读 `<root>/profile/INDEX.md`，≤380 字），带盘符、解释器路径、截图目录、脚本位置；全文放 `profile/environment.md`、`assets.md`、`projects.md`，缺文件时静默跳过。
 - **面板可改了**：新增「修改」页与 8 个写入口——事实行内编辑（`POST /update`，重算 `content_hash`、重建 FTS、重写 markdown）、台账补根因（`POST /ledger` / `/ledger-update`，改 `root_cause` 自动重算签名）、主语归一预览→应用（`POST /normalize`）、检索调试（`POST /probe`，返回 `rel` 与 `relMin` 判定）、skill 推进/删除（`POST /skill`）、写入审计（`GET /audit`，`panel_audit` 表）。所有写操作走白名单字段，越界字段丢弃。
 - **数据源页**：`GET /overview` 一次返回事实/片段/归纳/待审/向量/关联/台账/skill 八类计数，以及台账 Top hits、类型与主语分布。
 - **设置页可直接填 API Key**：配置页恢复 Key 输入框，保存写入 `config.json`（明文，0600）；取用优先级仍为 `DSH_MEMORY_API_KEY` → `extractor.apiKeyEnv` 指向的变量 → `config.json`，回传一律掩码。

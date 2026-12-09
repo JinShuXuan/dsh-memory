@@ -3794,6 +3794,19 @@ function refreshCard(store, config) {
     "- 记忆自觉：涉及历史/偏好/约定/上次说过 → 先 memory_search 或 memory_recall 再答；不确定就问一句，别猜；查到过时事实要标注并提议更新。",
   );
   lines.push(`- 库画像：active ${store.activeCount()} 条；检索：${store.fts ? "FTS5-BM25" : "JS 退化"}。`);
+  // 2026-12-09（画像层）：环境与资产摘要——盘符/解释器/截图目录/脚本位置不该每轮重新摸索。
+  // 摘要读 <root>/profile/INDEX.md，全文在 environment.md / assets.md / projects.md，按需再读。
+  try {
+    const brief = readFileSync(join(ROOT, "profile", "INDEX.md"), "utf8")
+      .split(/\r?\n/)
+      .filter((line) => line.trim() && !line.trim().startsWith("#"))
+      .join(" ")
+      .replace(/\s+/g, " ")
+      .slice(0, 380);
+    if (brief) lines.push(`- 环境画像：${brief}`);
+  } catch {
+    /* 没有画像文件就不注入，不报错 */
+  }
   // 2026-11-13（S1）：L0 硬约束层——用户拍板类事实每轮必带，不占 sessionInjects 配额。
   const ruleCfg = config.rules ?? {};
   if (ruleCfg.enabled !== false && typeof store.hardRules === "function") {
