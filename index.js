@@ -1430,6 +1430,63 @@ class MemoryStore {
   }
 
   /**
+   * 2026-12-09（面板可改）：行内编辑事实。只接受 value/subject/predicate/tags/pinned，
+   * 派生字段一次算齐（content_hash → FTS → markdown → 卡片），保证不会出现「值改了但检索还是旧的」。
+   * 出错直接抛，由调用方转成 {ok:false}，不做半截写入。
+   */
+  applyEdit(id, patch = {}) {
+    const row = this.db.prepare("SELECT * FROM memory WHERE id = ?").get(String(id));
+    if (!row || row.deleted_at) throw new Error("NOT_FOUND");
+    const next = { ...row };
+    if (patch.value !== undefined) {
+      const text = String(patch.value ?? "").trim();
+      if (!text) throw new Error("EMPTY_VALUE");
+      if (text.length > 2000) throw new Error("VALUE_TOO_LONG");
+      next.value = text;
+      next.content = text;
+      next.content_hash = hash16(text);
+    }
+    if (patch.subject !== undefined) next.subject = String(patch.subject ?? "").trim() || null;
+    if (patch.predicate !== undefined) next.predicate = String(patch.predicate ?? "").trim() || null;
+    if (patch.tags !== undefined) {
+      const list = Array.isArray(patch.tags) ? patch.tags.map(String) : String(patch.tags ?? "").split(/[,\s]+/).filter(Boolean);
+      next.tags = JSON.stringify(list);
+    } else if (!next.tags) {
+      next.tags = "[]";
+    }
+    if (patch.pinned !== undefined) {
+      next.pinned = patch.pinned ? 1 : 0;
+      next.pin_source = "manual";
+    }
+    next.updated_at = new Date().toISOString();
+    this.db
+      .prepare(
+        "UPDATE memory SET value = ?, content = ?, content_hash = ?, subject = ?, predicate = ?, tags = ?, pinned = ?, updated_at = ? WHERE id = ?",
+      )
+      .run(next.value, next.content ?? next.value, next.content_hash, next.subject, next.predicate, next.tags, next.pinned ?? 0, next.updated_at, next.id);
+    const tags = (() => {
+      try {
+        const parsed = JSON.parse(String(next.tags ?? "[]"));
+        return Array.isArray(parsed) ? parsed : [];
+      } catch {
+        return [];
+      }
+    })();
+    this.reindexFts(next.id, next.value, next.subject, next.predicate, tags);
+    try {
+      this.writeMarkdown(next);
+    } catch (error) {
+      log("applyEdit markdown 失败：", String(error?.message ?? error));
+    }
+    try {
+      this.refreshCard?.(next.id);
+    } catch {
+      /* 卡片刷新失败不影响本体 */
+    }
+    return { ok: true, id: next.id, value: next.value, subject: next.subject, predicate: next.predicate, tags, pinned: Boolean(next.pinned) };
+  }
+
+  /**
    * 2026-11-11：写一行 FTS。优先写 (seg, raw) 双列；若表还是单列（升级失败/降级），自动退回单列写，
    * 不让整条记忆因为 FTS 写失败而丢失。
    */

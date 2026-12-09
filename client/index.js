@@ -175,7 +175,7 @@ window.__ModuleLoader__.load({
         retry: "重试", refresh: "刷新", loading: "加载中…", empty: "没有数据", failed2: "失败",
         save: "保存", saving: "保存中…", saved: "已保存", restart: "保存后需重启 DSH 才生效",
         search: "搜索", prev: "上一页", next: "下一页", close: "收起", detail: "详情",
-        tabs: { overview: "概览", sources: "数据源", browse: "浏览", review: "审批", maintenance: "维护", config: "配置", log: "日志" },
+        tabs: { overview: "概览", sources: "数据源", edit: "修改", browse: "浏览", review: "审批", maintenance: "维护", config: "配置", log: "日志" },
       };
 
       // ── 原子组件 ───────────────────────────────────────────────────────────
@@ -1099,8 +1099,207 @@ window.__ModuleLoader__.load({
         );
       }
 
+      // ── 修改 ───────────────────────────────────────────────────────────────
+      // 2026-12-09：把「看得见但改不动」补上。所有写操作都走服务端白名单，前端只负责收集字段。
+      const FIELD = { ...S.card, padding: "4px 8px", fontSize: 12.5, width: "100%", boxSizing: "border-box", background: "transparent", color: "inherit", border: "1px solid rgba(127,127,127,.35)", borderRadius: 6 };
+
+      function Field(props) {
+        const { label, value, onChange, area, placeholder } = props || {};
+        const common = { value: value ?? "", placeholder, onChange: (e) => onChange?.(e.target.value), style: FIELD, spellCheck: false };
+        return h("label", { style: { display: "flex", flexDirection: "column", gap: 4, flex: "1 1 220px", minWidth: 160 } },
+          h("span", { style: { fontSize: 11, opacity: 0.7 } }, label),
+          area ? h("textarea", { ...common, rows: 3, style: { ...FIELD, resize: "vertical", fontFamily: "inherit" } }) : h("input", common),
+        );
+      }
+
+      function Notice(props) {
+        if (!props?.text) return null;
+        return h("div", { style: { ...S.soft2, padding: "4px 8px", borderRadius: 6, fontSize: 11.5 } }, props.text);
+      }
+
+      function Editor() {
+        const [notice, setNotice] = React.useState("");
+        const [busy, setBusy] = React.useState("");
+
+        // 事实编辑
+        const [factId, setFactId] = React.useState("");
+        const [fact, setFact] = React.useState(null);
+        // 台账
+        const [ledger, setLedger] = React.useState({ rows: [], total: 0, only: "all", q: "" });
+        const [openLedger, setOpenLedger] = React.useState(null);
+        // 归一
+        const [norm, setNorm] = React.useState(null);
+        // 检索调试
+        const [probeQ, setProbeQ] = React.useState("");
+        const [probe, setProbe] = React.useState(null);
+        // 技能与审计
+        const [skills, setSkills] = React.useState([]);
+        const [audit, setAudit] = React.useState([]);
+
+        const run = async (tag, path, body, after) => {
+          setBusy(tag);
+          setNotice("");
+          try {
+            const r = await call(path, body === undefined ? "GET" : "POST", body);
+            after?.(r?.data ?? r);
+          } catch (e) {
+            setNotice(`失败：${String(e?.message || e)}`);
+          } finally {
+            setBusy("");
+          }
+        };
+
+        const loadLedger = (opts = {}) =>
+          run("ledger", "/ledger", { limit: 20, only: ledger.only, q: ledger.q, ...opts }, (d) =>
+            setLedger((prev) => ({ ...prev, rows: d.rows || [], total: d.total ?? 0 })),
+          );
+        const loadSkills = () => run("skills", "/skill", { action: "list" }, (d) => setSkills(d.items || []));
+        const loadAudit = () => run("audit", "/audit", undefined, (d) => setAudit(d.rows || []));
+
+        React.useEffect(() => {
+          loadLedger();
+          loadSkills();
+          loadAudit();
+          // eslint-disable-next-line react-hooks/exhaustive-deps
+        }, []);
+
+        const loadFact = () => run("fact", "/fact", { id: factId }, (d) => (d.fact ? setFact(d.fact) : setNotice("没找到这条")));
+        const saveFact = () =>
+          run("save", "/update", {
+            id: fact?.id,
+            patch: { value: fact.value, subject: fact.subject, predicate: fact.predicate, tags: fact.tags, pinned: fact.pinned },
+          }, (d) => (d.ok ? setNotice("已保存，FTS 与 markdown 已同步") : setNotice(`未保存：${d.code || ""}`)));
+
+        return h("div", { style: { display: "flex", flexDirection: "column", gap: 6 } },
+          h(Notice, { text: notice }),
+
+          // 一、事实编辑
+          h(SectionTitle, null, "一、事实编辑（先按 id 或 id 片段载入）"),
+          h("div", { style: { ...S.row, gap: 6, flexWrap: "wrap" } },
+            h(Field, { label: "id", value: factId, onChange: setFactId, placeholder: "m_xxxx 或末 5 位" }),
+            h(Btn, { onClick: loadFact, disabled: busy === "fact" }, busy === "fact" ? T.loading : "载入")),
+          fact && h("div", { style: { ...S.card, padding: 8, display: "flex", flexDirection: "column", gap: 6 } },
+            h("div", { style: { fontSize: 11, opacity: 0.7 } }, `${fact.id} · ${fact.status || ""} · ${fact.source_type || ""}`),
+            h(Field, { label: "内容 value", value: fact.value, area: true, onChange: (v) => setFact({ ...fact, value: v }) }),
+            h("div", { style: { ...S.row, gap: 6, flexWrap: "wrap" } },
+              h(Field, { label: "subject", value: fact.subject, onChange: (v) => setFact({ ...fact, subject: v }) }),
+              h(Field, { label: "predicate", value: fact.predicate, onChange: (v) => setFact({ ...fact, predicate: v }) }),
+              h(Field, { label: "tags（逗号分隔）", value: (fact.tags || []).join(", "), onChange: (v) => setFact({ ...fact, tags: v.split(/,\s*/).filter(Boolean) }) })),
+            h("div", { style: { ...S.row, gap: 8 } },
+              h("label", { style: { ...S.row, gap: 4, fontSize: 12 } },
+                h("input", { type: "checkbox", checked: Boolean(fact.pinned), onChange: (e) => setFact({ ...fact, pinned: e.target.checked }) }), "置顶"),
+              h(Btn, { onClick: saveFact, disabled: busy === "save" }, busy === "save" ? T.saving : "保存"),
+              h(Btn, { onClick: () => { setFact(null); setNotice(""); } }, "取消")),
+          ),
+
+          // 二、台账
+          h(SectionTitle, null, "二、错误台账（补根因）"),
+          h("div", { style: { ...S.row, gap: 6, flexWrap: "wrap", alignItems: "flex-end" } },
+            h(Field, { label: "搜索", value: ledger.q, onChange: (v) => setLedger({ ...ledger, q: v }), placeholder: "命令 / 现象 / 教训" }),
+            h(Btn, {
+              onClick: () => {
+                const nextOnly = ledger.only === "undiagnosed" ? "all" : "undiagnosed";
+                setLedger({ ...ledger, only: nextOnly });
+                loadLedger({ only: nextOnly });
+              },
+            }, ledger.only === "undiagnosed" ? "只看未诊断 ✓" : "只看未诊断"),
+            h(Btn, { onClick: () => loadLedger() }, busy === "ledger" ? T.loading : T.refresh),
+            h("span", { style: { ...S.dim, fontSize: 11, marginLeft: "auto" } }, `共 ${ledger.total} 条`)),
+          h("div", { style: { ...S.card, padding: 0 } },
+            (ledger.rows || []).map((r, i) => h("div", { key: r.id, style: { borderBottom: i === ledger.rows.length - 1 ? "none" : "1px solid rgba(127,127,127,.18)" } },
+              h("div", {
+                style: { ...S.row, gap: 8, padding: "6px 10px", cursor: "pointer", alignItems: "center" },
+                onClick: () => setOpenLedger(openLedger === r.id ? null : r.id),
+              },
+                h("span", { style: { ...S.soft2, padding: "0 6px", borderRadius: 6, fontSize: 11 } }, `hits ${r.hits}`),
+                h("span", { style: { flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, String(r.cmd || r.symptom || "")),
+                h("span", { style: { ...S.dim, fontSize: 11 } }, r.lesson ? "已诊断" : "未诊断")),
+              openLedger === r.id && h(LedgerEditor, {
+                row: r,
+                busy,
+                onSave: (patch) =>
+                  run("ledger-save", "/ledger-update", { id: r.id, ...patch }, (d) => {
+                    setOpenLedger(null);
+                    setNotice(d.ok ? `#${r.id} 已更新${d.diagnosed ? "（进已诊断）" : ""}` : `未更新：${d.code || ""}`);
+                    loadLedger();
+                  }),
+                onDelete: () =>
+                  run("ledger-delete", "/ledger-update", { id: r.id, status: "deleted" }, () => {
+                    setOpenLedger(null);
+                    loadLedger();
+                  }),
+              }),
+            )),
+            !ledger.rows?.length && h("div", { style: { ...S.dim, padding: 10 } }, "没有记录")),
+
+          // 三、归一
+          h(SectionTitle, null, "三、主语别名归一"),
+          h("div", { style: { ...S.row, gap: 6 } },
+            h(Btn, { onClick: () => run("norm", "/normalize", { dryRun: true }, (d) => setNorm({ ...d, applied: false })) }, busy === "norm" ? T.loading : "预览"),
+            h(Btn, {
+              disabled: !norm || !(norm.count > 0),
+              onClick: () => run("norm-apply", "/normalize", { apply: true }, (d) => setNorm({ ...d, applied: true })),
+            }, "应用")),
+          norm && h("div", { style: { ...S.card, padding: 8, fontSize: 11.5 } },
+            h("div", null, `${norm.count ?? 0} 条待归一${norm.applied ? `，已更新 ${norm.updated ?? 0}` : ""}`),
+            (norm.changes || []).slice(0, 12).map((c, i) => h("div", { key: i, style: { ...S.dim } }, `${c.from} → ${c.to}`)),
+          ),
+
+          // 四、检索调试
+          h(SectionTitle, null, "四、检索调试（看为什么命中 / 为什么没命中）"),
+          h("div", { style: { ...S.row, gap: 6, flexWrap: "wrap" } },
+            h(Field, { label: "query", value: probeQ, onChange: setProbeQ, placeholder: "输入一句自然语言" }),
+            h(Btn, { onClick: () => run("probe", "/probe", { q: probeQ, limit: 8 }, (d) => setProbe(d)) }, busy === "probe" ? T.loading : "检索")),
+          probe && h("div", { style: { ...S.card, padding: 0 } },
+            h("div", { style: { ...S.dim, fontSize: 11, padding: "6px 10px" } }, `${probe.ms ?? 0}ms · 阈值 relMin=${probe.relMin ?? "—"} · ${(probe.rows || []).length} 条`),
+            (probe.rows || []).map((r, i) => h("div", { key: r.id, style: { ...S.row, gap: 8, padding: "5px 10px", borderTop: "1px solid rgba(127,127,127,.18)" } },
+              h("span", { style: { fontVariantNumeric: "tabular-nums", fontSize: 11, minWidth: 52 } }, Number(r.rel || 0).toFixed(3)),
+              r.belowThreshold && h("span", { style: { ...S.soft2, padding: "0 6px", borderRadius: 6, fontSize: 10.5 } }, "低于阈值"),
+              h("span", { style: { flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, `${r.subject}/${r.predicate} · ${r.value}`),
+            ))),
+
+          // 五、技能
+          h(SectionTitle, null, "五、skill 经验推进"),
+          h("div", { style: { ...S.card, padding: 0 } },
+            skills.map((d, i) => h("div", { key: d.fileName || d.name || i, style: { ...S.row, gap: 8, padding: "6px 10px", borderTop: i ? "1px solid rgba(127,127,127,.18)" : "none" } },
+              h("span", { style: { flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, d.title || d.name || "—"),
+              h("span", { style: { ...S.dim, fontSize: 11 } }, `${d.status || ""} ok ${d.successCount ?? 0}/fail ${d.failCount ?? 0}`),
+              h(Btn, { onClick: () => run("sk-ok", "/skill", { action: "promote", target: d.fileName || d.name, outcome: "success" }, loadSkills) }, "成功+1"),
+              h(Btn, { onClick: () => run("sk-fail", "/skill", { action: "promote", target: d.fileName || d.name, outcome: "fail" }, loadSkills) }, "失败+1"),
+              h(Btn, { danger: true, onClick: () => { if (window.confirm("删除这份草稿？")) run("sk-rm", "/skill", { action: "remove", target: d.fileName || d.name }, loadSkills); } }, "删"),
+            )),
+            !skills.length && h("div", { style: { ...S.dim, padding: 10 } }, "还没有草稿")),
+
+          // 六、审计
+          h(SectionTitle, null, "六、写入审计（最近 20 条）"),
+          h(Btn, { onClick: loadAudit }, busy === "audit" ? T.loading : T.refresh),
+          h("div", { style: { ...S.card, padding: 0, marginTop: 6 } },
+            audit.map((a, i) => h("div", { key: a.id, style: { ...S.row, gap: 8, padding: "4px 10px", borderTop: i ? "1px solid rgba(127,127,127,.18)" : "none", fontSize: 11.5 } },
+              h("span", { style: { ...S.dim, minWidth: 130 } }, String(a.at || "").slice(0, 19).replace("T", " ")),
+              h("span", { style: { ...S.soft2, padding: "0 6px", borderRadius: 6, minWidth: 92, textAlign: "center" } }, a.action),
+              h("span", { style: { flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, a.target || ""))),
+            !audit.length && h("div", { style: { ...S.dim, padding: 10 } }, "还没有写入记录")),
+        );
+      }
+
+      function LedgerEditor(props) {
+        const { row, busy, onSave, onDelete } = props || {};
+        const [root, setRoot] = React.useState(row.root_cause || "");
+        const [lesson, setLesson] = React.useState(row.lesson || "");
+        const [where, setWhere] = React.useState(row.where_solution || "");
+        return h("div", { style: { ...S.soft2, padding: 8, display: "flex", flexDirection: "column", gap: 6 } },
+          h("div", { style: { fontSize: 11, opacity: 0.8 } }, `${row.cmd || ""}${row.symptom ? `｜${row.symptom}` : ""}`),
+          h(Field, { label: "根因 root_cause（改了会重算签名）", value: root, onChange: setRoot }),
+          h(Field, { label: "教训 lesson", value: lesson, area: true, onChange: setLesson }),
+          h(Field, { label: "解法位置", value: where, onChange: setWhere }),
+          h("div", { style: { ...S.row, gap: 6 } },
+            h(Btn, { onClick: () => onSave({ root_cause: root, lesson, where_solution: where }), disabled: busy === "ledger-save" }, busy === "ledger-save" ? T.saving : T.save),
+            h(Btn, { danger: true, onClick: onDelete }, "软删")),
+        );
+      }
+
       // ── 外壳 ───────────────────────────────────────────────────────────────
-      const TABS = ["overview", "sources", "browse", "review", "maintenance", "config", "log"];
+      const TABS = ["overview", "sources", "edit", "browse", "review", "maintenance", "config", "log"];
 
       function StatusBar(props) {
         const { p } = props || {};
@@ -1156,6 +1355,7 @@ window.__ModuleLoader__.load({
             h("div", { key: tab, style: { paddingTop: 4 } },
               tab === "overview" ? h(Overview, { p, onGoto: setTab })
                 : tab === "sources" ? h(Sources, null)
+                : tab === "edit" ? h(Editor, null)
                 : tab === "browse" ? h(Browse, { p })
                 : tab === "review" ? h(Review, null)
                 : tab === "maintenance" ? h(Maintenance, null)

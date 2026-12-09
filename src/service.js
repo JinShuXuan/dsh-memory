@@ -1,7 +1,7 @@
 // UI 用的宿主侧服务：只读查询 + 白名单写操作 + 系统原生目录对话框。
 // 不 import 任何 client 代码，headless 环境可安全跳过。
 import { execFile, spawn } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 // 2026-11-17（A5）：/diag 单一注册权——与 index.js 的常驻诊断端点共用同一个 claim 集合
@@ -9,7 +9,9 @@ import { claimDiagPath, isDiagClaimed } from "./diag-claim.js";
 // 2026-11-17（A7）：技能/教训/决策三模式的真实数据源（mtype 列历史全空，见 mode-source.js 顶部说明）
 import { externalHits, memoryModeRows } from "./mode-source.js";
 // 2026-12-09（面板）：skill 草稿的成熟度/成功率要能直接看，复用现成读写层，不在服务端重实现
-import { listDrafts } from "../skill-drafts.js";
+import { listDrafts, promote as promoteDraft, skillsDir } from "../skill-drafts.js";
+// 2026-12-09（面板可改）：台账改 root_cause 必须重算签名，否则去重键变孤儿
+import { signatureOf } from "../error-ledger.js";
 
 // 宿主约定：插件用 ctx.webServer.register({kind:"exact", path, handler}) 挂载
 // 自己的同源 HTTP 路由，路由名由插件自定（对照 dsh-switchman 的 /api/dsh-switchman）。
@@ -300,6 +302,165 @@ function overviewOf(store, root, config) {
     skills: { count: skills.length, items: skills.slice(0, 20) },
     subjects,
     modes,
+  };
+}
+
+// ── 2026-12-09（面板可改）────────────────────────────────────────────────────
+// 之前的短板：面板只能看和软删。这里补四类写操作 + 一条写入审计，
+// 所有写入口都经过白名单校验，越界字段一律丢弃（宁可少改，不许改错）。
+
+const AUDIT_DDL = `
+CREATE TABLE IF NOT EXISTS panel_audit (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  at TEXT,
+  action TEXT,
+  target TEXT,
+  before TEXT,
+  after TEXT,
+  via TEXT DEFAULT 'panel'
+);`;
+
+/** node:sqlite 的行是 null 原型对象，String(row) 会抛；统一走这里转文本。 */
+function safeText(value, max = 400) {
+  if (value === null || value === undefined) return "";
+  if (typeof value === "string") return value.slice(0, max);
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  try {
+    return JSON.stringify(value).slice(0, max);
+  } catch {
+    return "";
+  }
+}
+
+/** 审计只记 400 字，写失败绝不影响主操作。 */
+function auditOf(store, action, target, before, after) {
+  try {
+    store.db.exec(AUDIT_DDL);
+    store.db
+      .prepare("INSERT INTO panel_audit (at, action, target, before, after, via) VALUES (?, ?, ?, ?, ?, 'panel')")
+      .run(new Date().toISOString(), safeText(action, 40), safeText(target, 120), safeText(before), safeText(after));
+    return true;
+  } catch (error) {
+    if (process.env.DSH_MEMORY_AUDIT_DEBUG) console.error("panel_audit 写入失败：", String(error?.message ?? error));
+    return false;
+  }
+}
+
+function auditListOf(store, limit = 20) {
+  try {
+    store.db.exec(AUDIT_DDL);
+    return store.db.prepare("SELECT id, at, action, target, before, after, via FROM panel_audit ORDER BY id DESC LIMIT ?").all(Math.max(1, Math.min(100, Number(limit) || 20)));
+  } catch {
+    return [];
+  }
+}
+
+const LEDGER_SORTS = new Set(["hits", "id", "updated_at"]);
+
+function ledgerRowsOf(store, opts = {}) {
+  const q = String(opts.q ?? "").trim();
+  const only = String(opts.only ?? "all");
+  const limit = Math.max(1, Math.min(100, Number(opts.limit) || 30));
+  const offset = Math.max(0, Number(opts.offset) || 0);
+  const sort = LEDGER_SORTS.has(String(opts.sort)) ? String(opts.sort) : "hits";
+  const where = ["COALESCE(status, 'active') <> 'deleted'"];
+  const params = [];
+  if (q) {
+    where.push("(cmd LIKE ? ESCAPE '\\' OR symptom LIKE ? ESCAPE '\\' OR lesson LIKE ? ESCAPE '\\' OR root_cause LIKE ? ESCAPE '\\')");
+    const like = `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
+    params.push(like, like, like, like);
+  }
+  if (only === "undiagnosed") where.push("((root_cause IS NULL OR root_cause = '') AND (lesson IS NULL OR lesson = ''))");
+  if (only === "diagnosed") where.push("((root_cause IS NOT NULL AND root_cause <> '') OR (lesson IS NOT NULL AND lesson <> ''))");
+  const order = sort === "hits" ? "hits DESC, id DESC" : sort === "updated_at" ? "updated_at DESC, id DESC" : "id DESC";
+  const rows = (() => {
+    try {
+      return store.db
+        .prepare(
+          `SELECT id, hits, cmd, symptom, root_cause, lesson, where_solution, status, updated_at FROM error_ledger
+           WHERE ${where.join(" AND ")} ORDER BY ${order} LIMIT ? OFFSET ?`,
+        )
+        .all(...params, limit, offset);
+    } catch {
+      return [];
+    }
+  })();
+  const total = (() => {
+    try {
+      return Number(store.db.prepare(`SELECT COUNT(*) AS n FROM error_ledger WHERE ${where.join(" AND ")}`).get(...params)?.n ?? 0);
+    } catch {
+      return 0;
+    }
+  })();
+  return { ok: true, total, limit, offset, rows };
+}
+
+/** 只允许补诊断字段；改 root_cause 必须重算签名，否则去重键会变成孤儿。 */
+function ledgerEditOf(store, patch = {}) {
+  const n = Number(patch.id);
+  if (!Number.isFinite(n)) return { ok: false, code: "NO_ID", message: "需要 id" };
+  let row;
+  try {
+    row = store.db.prepare("SELECT * FROM error_ledger WHERE id = ?").get(n);
+  } catch {
+    return { ok: false, code: "NO_LEDGER" };
+  }
+  if (!row) return { ok: false, code: "NOT_FOUND" };
+  const next = { root_cause: patch.root_cause, lesson: patch.lesson, where_solution: patch.where_solution };
+  const sets = [];
+  const params = [];
+  for (const [k, v] of Object.entries(next)) {
+    if (v === undefined) continue;
+    sets.push(`${k} = ?`);
+    params.push(String(v ?? "").slice(0, 300));
+  }
+  if (String(patch.status ?? "") === "deleted") {
+    sets.push("status = 'deleted'");
+  } else if (patch.status !== undefined) {
+    sets.push("status = 'active'");
+  }
+  if (!sets.length) return { ok: false, code: "NO_FIELDS" };
+  const rootCause = next.root_cause !== undefined ? String(next.root_cause ?? "") : String(row.root_cause ?? "");
+  sets.push("signature = ?", "updated_at = ?");
+  params.push(signatureOf(String(row.cmd ?? ""), rootCause), new Date().toISOString(), n);
+  try {
+    store.db.prepare(`UPDATE error_ledger SET ${sets.join(", ")} WHERE id = ?`).run(...params);
+  } catch (error) {
+    return { ok: false, code: "UPDATE_FAILED", message: String(error?.message ?? error).slice(0, 160) };
+  }
+  auditOf(store, "ledger-update", `#${n}`, { root_cause: row.root_cause, lesson: row.lesson, status: row.status }, next);
+  return { ok: true, id: n, diagnosed: Boolean(rootCause || next.lesson || row.lesson) };
+}
+
+async function probeOf(store, opts = {}, config = {}) {
+  const q = String(opts.q ?? "").trim();
+  if (!q) return { ok: false, code: "NO_QUERY" };
+  const limit = Math.max(1, Math.min(20, Number(opts.limit) || 8));
+  const scope = String(opts.scope ?? "global");
+  const started = Date.now();
+  let rows = [];
+  try {
+    rows = await store.search(q, scope, limit);
+  } catch (error) {
+    return { ok: false, code: "SEARCH_FAILED", message: String(error?.message ?? error).slice(0, 160) };
+  }
+  const relMin = Number(config?.hitMinRel ?? 0.28);
+  return {
+    ok: true,
+    q,
+    scope,
+    ms: Date.now() - started,
+    relMin,
+    rows: (rows ?? []).map((r) => ({
+      id: r.id,
+      rel: Number(r.rel ?? 0),
+      subject: r.subject ?? "",
+      predicate: r.predicate ?? "",
+      value: String(r.value ?? "").slice(0, 120),
+      status: r.status ?? "",
+      source_type: r.source_type ?? "",
+      belowThreshold: relMin > 0 && Number(r.rel ?? 0) < relMin,
+    })),
   };
 }
 
@@ -599,6 +760,76 @@ export function attachService(ctx, store, api) {
   const service = {
     stats: () => statsOf(store, api.root, api.loadConfig()),
     overview: () => overviewOf(store, api.root, api.loadConfig()),
+    // 事实行内编辑：白名单字段，走 store.applyEdit（重算 content_hash + 重建 FTS + 重写 md）
+    update: (id, patch) => {
+      if (!id) return { ok: false, code: "BAD_ARGS", message: "需要 id" };
+      let before;
+      try {
+        before = store.db.prepare("SELECT id, value, subject, predicate, tags, pinned FROM memory WHERE (id = ? OR id LIKE ?) AND deleted_at IS NULL").get(String(id), `%${String(id)}%`);
+      } catch {
+        return { ok: false, code: "NO_STORE" };
+      }
+      if (!before) return { ok: false, code: "NOT_FOUND" };
+      if (typeof store.applyEdit !== "function") return { ok: false, code: "UNSUPPORTED", message: "store 版本过旧，缺少 applyEdit" };
+      try {
+        const r = store.applyEdit(before.id, patch ?? {});
+        auditOf(store, "update", `#${before.id}`, before, patch ?? {});
+        return { ok: true, ...r };
+      } catch (error) {
+        const msg = String(error?.message ?? error);
+        const known = ["EMPTY_VALUE", "VALUE_TOO_LONG", "NOT_FOUND"];
+        const code = /UNIQUE|CONSTRAINT/i.test(msg) ? "DUPLICATE" : known.includes(msg) ? msg : "UPDATE_FAILED";
+        return { ok: false, code, message: msg.slice(0, 160) };
+      }
+    },
+    ledger: (opts) => ledgerRowsOf(store, opts ?? {}),
+    fact: (id) => {
+      const key = String(id ?? "").trim();
+      if (!key) return { ok: false, code: "NO_ID" };
+      try {
+        const row = store.db.prepare("SELECT id, subject, predicate, value, tags, pinned, status, scope, source_type, updated_at FROM memory WHERE (id = ? OR id LIKE ?) AND deleted_at IS NULL").get(key, `%${key}%`);
+        if (!row) return { ok: false, code: "NOT_FOUND" };
+        let tags = [];
+        try {
+          const parsed = JSON.parse(String(row.tags ?? "[]"));
+          tags = Array.isArray(parsed) ? parsed : [];
+        } catch {
+          tags = String(row.tags ?? "").split(/[,\s]+/).filter(Boolean);
+        }
+        return { ok: true, fact: { ...row, tags, pinned: Boolean(row.pinned) } };
+      } catch (error) {
+        return { ok: false, code: "READ_FAILED", message: String(error?.message ?? error).slice(0, 160) };
+      }
+    },
+    ledgerUpdate: (patch) => ledgerEditOf(store, patch ?? {}),
+    normalize: (opts) => {
+      if (typeof store.normalizeSubjects !== "function") return { ok: false, code: "UNSUPPORTED" };
+      const apply = opts?.apply === true || opts?.mode === "apply";
+      const r = store.normalizeSubjects({ dryRun: !apply });
+      auditOf(store, apply ? "normalize-apply" : "normalize-preview", String(r?.count ?? 0), "", (r?.changes ?? []).slice(0, 20));
+      return r;
+    },
+    probe: (opts) => probeOf(store, opts ?? {}, api.loadConfig()),
+    audit: (opts) => ({ ok: true, rows: auditListOf(store, opts?.limit ?? 20) }),
+    skill: async (opts = {}) => {
+      const action = String(opts.action ?? "list");
+      try {
+        if (action === "list") return { ok: true, items: listDrafts({ root: api.root }) };
+        if (action === "promote") return { ok: true, ...promoteDraft(opts.target, opts.outcome, { root: api.root }) };
+        if (action === "remove") {
+          const name = String(opts.target ?? "");
+          if (!name || name.includes("..") || name.includes("/") || name.includes("\\")) return { ok: false, code: "BAD_TARGET" };
+          const file = join(skillsDir(api.root), name.endsWith(".md") ? name : `${name}.md`);
+          if (!existsSync(file)) return { ok: false, code: "NOT_FOUND" };
+          rmSync(file);
+          auditOf(store, "skill-remove", name, "", "");
+          return { ok: true, removed: name };
+        }
+        return { ok: false, code: "BAD_ACTION", message: "action = list | promote | remove" };
+      } catch (error) {
+        return { ok: false, code: "SKILL_FAILED", message: String(error?.message ?? error).slice(0, 160) };
+      }
+    },
     list: (opts) => pageRows(store, opts),
     diag: () => diagOf(store, api),
     browse: (opts) => browseRows(store, opts ?? {}),
@@ -763,6 +994,15 @@ export function attachService(ctx, store, api) {
     ["/diag", "GET", () => service.diag()], // 2026-11-17（A5）：path 是否真由本表注册，取决于 index.js 常驻端点有没有先 claim
     ["/browse", "POST", (b) => service.browse(b)],
     ["/pin", "POST", (b) => service.pin(b?.id, b?.pinned)],
+    // 2026-12-09（面板可改）：编辑 / 台账 / 归一 / 检索调试 / 技能 / 审计
+    ["/update", "POST", (b) => service.update(b?.id, b?.patch)],
+    ["/fact", "POST", (b) => service.fact(b?.id)],
+    ["/ledger", "POST", (b) => service.ledger(b)],
+    ["/ledger-update", "POST", (b) => service.ledgerUpdate(b)],
+    ["/normalize", "POST", (b) => service.normalize(b)],
+    ["/probe", "POST", (b) => service.probe(b)],
+    ["/skill", "POST", (b) => service.skill(b)],
+    ["/audit", "GET", () => service.audit()],
   ];
 
   /** 读一个 JSON 请求体（1 MiB 上限）。 */
@@ -966,4 +1206,4 @@ export function attachService(ctx, store, api) {
   return service;
 }
 
-export const __internal = { pageRows, statsOf, CONFIG_SCHEMA, getPath, setPath };
+export const __internal = { pageRows, statsOf, CONFIG_SCHEMA, getPath, setPath, auditOf, ledgerRowsOf, probeOf };

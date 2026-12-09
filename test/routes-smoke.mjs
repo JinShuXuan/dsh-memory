@@ -42,7 +42,7 @@ for (const path of ["/ui", "/stats", "/overview", "/list", "/pending", "/approve
   assert.ok(routes.has(PREFIX + path), `缺少路由 ${PREFIX}${path}`);
 }
 // 客户端实际会 fetch 的路径必须在服务端存在（两侧契约对齐）
-for (const path of ["/stats", "/overview", "/list", "/pending", "/browse", "/pin", "/config", "/dialog/dir", "/dialog/export", "/export", "/maintenance", "/open-env"]) {
+for (const path of ["/stats", "/overview", "/list", "/pending", "/browse", "/pin", "/config", "/dialog/dir", "/dialog/export", "/export", "/maintenance", "/open-env", "/update", "/fact", "/ledger", "/ledger-update", "/normalize", "/probe", "/skill", "/audit"]) {
   assert.ok(routes.has(PREFIX + path), `客户端调用的 ${path} 服务端未注册`);
 }
 assert.ok(![...routes.keys()].some((p) => p.startsWith("/api/jinshuxuan")), "不应再注册旧的 scope 前缀");

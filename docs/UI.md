@@ -1,6 +1,6 @@
 # 设置页（UI）
 
-设置页是 dsh-memory 的图形界面，入口在 **DSH 设置 → dsh-memory**。六个标签页从左到右：**概览 / 浏览 / 审批 / 维护 / 配置 / 日志**，打开面板默认落在第一个「概览」——改配置点「配置」，排错先看「日志」。
+设置页是 dsh-memory 的图形界面，入口在 **DSH 设置 → dsh-memory**。八个标签页从左到右：**概览 / 数据源 / 修改 / 浏览 / 审批 / 维护 / 配置 / 日志**，打开面板默认落在第一个「概览」——改配置点「配置」，排错先看「日志」；要看库里有什么点「数据源」，要动手改点「修改」。
 
 界面中英双语，默认跟随 DSH 的界面语言（`ui.lang: "auto"`）。所有写操作都走宿主 service，不直接改文件；能点的地方都写清楚"点完会发生什么"，危险操作需要二次确认。
 
@@ -100,6 +100,23 @@
 面板只暴露 18 个最常动的键（3 组），其余键——`link.maxOut`、`expandChars`、`decay.subjectOverrides`、`decay.maxPerCluster`、`abstract.llm.*`、`replay.perRun` 等——仍写在 `<root>/config.json`，见 [CONFIG.md](CONFIG.md)。
 
 两边同时改时以文件为准：面板保存前会读回文件再合并，只覆盖你在页面上动过的键，不会把你手改的其它键清掉。保存后若提示需要重启，就重启。
+
+## 数据源
+
+只读汇总页，数据来自 `GET /overview`：八类计数（事实/活跃/对话片段/归纳/待审/向量/关联/错误台账）、错误台账 Top hits（未诊断行灰标）、skill 草稿成熟度、类型与主语分布、以及面板当前可用的接口清单。
+
+## 修改
+
+写操作页，六个区块，全部走服务端白名单：
+
+| 区块 | 接口 | 说明 |
+|---|---|---|
+| 事实编辑 | `POST /fact`、`POST /update` | 按 id（或末 5 位）载入，改 value/subject/predicate/tags/置顶；保存会重算 `content_hash`、重建 FTS、重写 markdown |
+| 错误台账 | `POST /ledger`、`POST /ledger-update` | 列表可按「未诊断」过滤；行内补 `root_cause`/`lesson`/`where_solution`，改根因会重算签名；也可软删 |
+| 主语归一 | `POST /normalize` | 先「预览」看会改哪几条，再「应用」 |
+| 检索调试 | `POST /probe` | 输入 query，看每条 `rel` 与 `relMin` 阈值对比，判断「为什么没命中」 |
+| skill 经验 | `POST /skill` | 成功+1 / 失败+1（累计 3 次成功转 active）、删除草稿 |
+| 写入审计 | `GET /audit` | 最近 20 条写操作，含动作、目标、前值/后值（各截 400 字），落在 `panel_audit` 表 |
 
 ## 日志
 
