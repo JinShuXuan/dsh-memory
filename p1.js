@@ -56,6 +56,85 @@ export function privacyCheck(text) {
   return null;
 }
 
+// ---------------- P2 写入硬闸（2026-12-09，详案 landing/03-p2-gate.md） ----------------
+// 判定顺序固定：R4（必收白名单）→ R1（subject/判据词）→ R2（一次性动作）→ R3（易腐值）→ R5（错误转台账）。
+// R0 是既有闸（privacyCheck、isSubstantive、looksLikeQuestion），不改。
+// 判据词按 U10 分档：decided_to 用宽表（含判断/取舍类），concluded 用严表（只认显式因果与原则）。
+const GATE_ALLOWED_PREDS = new Set(["decided_to", "concluded"]);
+const GATE_CRITERIA_STRICT = /因为|因此|所以|必须|不要|否则|前提|结论是|判据|根因|教训/;
+const GATE_CRITERIA_WIDE = /因为|因此|所以|必须|不要|否则|前提|结论是|判据|根因|教训|意味着|证据|风险|代价|取舍|权衡/;
+const GATE_CRITERIA_BY_PRED = { decided_to: GATE_CRITERIA_WIDE, concluded: GATE_CRITERIA_STRICT };
+const GATE_ONESHOT = /扫了|跑了|重启后|本次|这次|上次|上回|刚刚|刚才|今天|昨天|已(?:经)?(?:改|装|加|建|写|换|迁|合|删|试|提交|验证|重启)/;
+const GATE_FRAGILE = /(?:^|[^A-Za-z])[A-Za-z]:[\\/]|\/Users\/|\/home\/|https?:\/\//;
+const GATE_VERSION = /\bv\d+(?:\.\d+)+(?![.\d])|版本(?:号)?\s*[:：]?\s*\d+(?:\.\d+)+(?![.\d])|\b\d+\.\d+\.\d+(?![.\d])/;
+const GATE_WHITELIST = /^(?:记住|以后都|以后一律|别再|不要再|必须|一定(?:要|得|不能)|不要)/u;
+const GATE_ERROR = /(?:报错|异常|失败|退出码|stack|traceback|ERROR|EADDRINUSE|EPERM|ENOENT)/i;
+
+/** 开关：extract.gate（详案 §3.3）；也认 extractor.gate，兼容两种写法。默认 on */
+export function gateEnabled(cfg) {
+  return ((cfg?.extract?.gate ?? cfg?.extractor?.gate) ?? "on") !== "off";
+}
+
+export function todayCn(ms = Date.now()) {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai" }).format(new Date(ms));
+}
+
+/** 删掉含易腐值（路径/URL/版本号）的分句，余文 ≥6 字才留 */
+function stripFragile(text) {
+  const kept = String(text)
+    .split(/[；;。]/u)
+    .map((seg) => seg.trim())
+    .filter((seg) => seg && !GATE_FRAGILE.test(seg) && !GATE_VERSION.test(seg));
+  const joined = kept.join("；").trim();
+  return joined.length >= 6 ? joined : "";
+}
+
+function gateVerdict({ value, predicate, subject, author, sourceType }, cfg, ms) {
+  const body = normText(value);
+  const subj = normKey(subject ?? "");
+  const pred = normKey(predicate ?? "");
+  if (!gateEnabled(cfg)) return { action: "pass", rule: "R0-off" };
+  // R4 最先判：白名单优先级最高（plan-v3.md:138 必收）；限「祈使句开头」，否则「一定是」会把纯结论当必收
+  if (GATE_WHITELIST.test(body) && (author !== "assistant" || /^(?:记住|以后都)/u.test(body))) {
+    return { action: "pass", rule: "R4" };
+  }
+  // R1：assistant 只收 decided_to/concluded，且必须带判据词（宽/严表按谓词分档）
+  if (subj === "assistant") {
+    if (!GATE_ALLOWED_PREDS.has(pred)) return { action: "reject", rule: "R1", code: "ASSISTANT_SUBJECT" };
+    const criteria = GATE_CRITERIA_BY_PRED[pred];
+    if (!criteria || !criteria.test(body)) return { action: "reject", rule: "R1", code: "ASSISTANT_NOCRITERIA" };
+  }
+  if (["concluded", "told_user"].includes(pred) && GATE_ONESHOT.test(body)) {
+    return { action: "reject", rule: "R2", code: "ONESHOT" };
+  }
+  const fragile = GATE_FRAGILE.test(body) ? "FRAGILE_PATH" : GATE_VERSION.test(body) ? "FRAGILE_VERSION" : body.includes(todayCn(ms)) ? "FRAGILE_TODAY" : "";
+  if (fragile) {
+    if (subj === "assistant") return { action: "reject", rule: "R3", code: fragile };
+    const trimmed = stripFragile(body);
+    return trimmed ? { action: "rewrite", rule: "R3", code: fragile, value: trimmed } : { action: "reject", rule: "R3", code: `${fragile}_EMPTY` };
+  }
+  // R5：错误信息不进 fact。p1 无 DB，只能返回 ledger 标记由调用方丢弃/记账
+  if (pred === "concluded" && GATE_ERROR.test(body)) return { action: "ledger", rule: "R5", code: "ERROR_TO_LEDGER" };
+  return { action: "pass", rule: "R0" };
+}
+
+/**
+ * 写入硬闸。返回 { action: "pass"|"reject"|"ledger"|"rewrite", rule, code?, value? }
+ * 纯函数：不读 DB、不读配置（cfg 由调用方传入），便于单测。
+ * 两种调用方式等价（详案 §3.2 的对象式 + 落地时的位置式）：
+ *   gateFact({ subject, predicate, value, author, sourceType }, cfg, ms)
+ *   gateFact(value, predicate, subject, sourceType, cfg, ms)
+ */
+export function gateFact(...args) {
+  const first = args[0];
+  if (first && typeof first === "object") {
+    const { value, predicate, subject, author, sourceType } = first;
+    return gateVerdict({ value, predicate, subject, author, sourceType }, args[1] ?? null, args[2] ?? Date.now());
+  }
+  const [value, predicate, subject, sourceType, cfg = null, ms = Date.now()] = args;
+  return gateVerdict({ value, predicate, subject, author: normKey(subject ?? "") === "assistant" ? "assistant" : "user", sourceType }, cfg, ms);
+}
+
 /**
  * §10 判定表。existing 为同 scope+subject+predicate 的 active 原子行（无则 undefined）。
  * 返回 { action, ... }：
@@ -139,6 +218,8 @@ export function isSubstantive(value, predicate) {
   const v = normText(value);
   if (v.length < 2) return false;
   if (VAGUE_VALUES.has(v)) return false;
+  // P2 R3 易腐值：绝对路径/URL 不当作可存事实；版本号交给 gateFact 的 R3 判，避免误杀「1.3/3.5」这类章节号
+  if (GATE_FRAGILE.test(v)) return false;
   if (/^[的了呢吧啊呀嘛哦哈嗯\s]+$/u.test(v)) return false;
   const key = normKey(predicate ?? "");
   if (key && QUESTION_PRED.test(key)) return false;
@@ -304,6 +385,14 @@ export async function llmExtract(cfg, transcript) {
         source_type: "auto",
       }));
 
+    // P2 写入硬闸（facts 侧）：reject/ledger 丢弃；rewrite 换值并打 rewritten 标签
+    const factsGated = factsOut.flatMap((item) => {
+      const factVerdict = gateFact({ subject: item.subject, predicate: item.predicate, value: item.value, author: item.author, sourceType: item.source_type }, cfg);
+      if (factVerdict.action === "reject" || factVerdict.action === "ledger") return [];
+      if (factVerdict.action === "rewrite") return [{ ...item, value: factVerdict.value, tags: [...item.tags, "rewritten"] }];
+      return [item];
+    });
+
     // 2026-11-10 助手侧：只抽承诺/决定/结论，每段最多 1 条，证据必须落在「助手:」段落
     const ALLOWED_NOTES = new Set(["promised", "concluded", "decided_to", "told_user"]);
     const asstText = normText(assistantSegments(transcript));
@@ -329,7 +418,13 @@ export async function llmExtract(cfg, transcript) {
             };
           })
       : [];
-    return { facts: factsOut, notes };
+    // P2 写入硬闸（notes 侧）：assistant 只放行带判据词的 decided_to/concluded
+    const notesGated = notes.flatMap((note) => {
+      const noteVerdict = gateFact({ subject: note.subject, predicate: note.predicate, value: note.value, author: note.author ?? "assistant", sourceType: note.source_type }, cfg);
+      if (noteVerdict.action === "reject" || noteVerdict.action === "ledger") return [];
+      return [{ ...note, value: noteVerdict.action === "rewrite" ? noteVerdict.value : note.value }];
+    });
+    return { facts: factsGated, notes: notesGated };
   } finally {
     clearTimeout(timer);
   }

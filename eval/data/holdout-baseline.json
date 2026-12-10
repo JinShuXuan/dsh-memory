@@ -1,0 +1,464 @@
+{
+  "version": 1,
+  "generatedAt": "2026-12-09T09:48:57.325Z",
+  "inputs": {
+    "db": "eval/snapshot-20261209.db",
+    "dbSha256": "660491749cb1625a8a67fc87808146bdf44bafa554ded68478b7637be73e909f",
+    "goldSha256": "d5d499d260f914f7c02145e5d489be402c4b73cefb38ed8933fefe3cbcc6705f",
+    "negativesSha256": "0d15845661b0dbdced31b922a10f5fd1686fc846e2ceb7c4027dd4015765b1b7",
+    "configSha256": "cec6aded959a0f8febc02b1b8aaa863f5fdac0cfd0ffffa85d2298fbc2ae602f",
+    "modelDir": "D:\\dsh-memory\\models\\Xenova\\bge-small-zh-v1.5",
+    "runDir": "D:\\学习资料\\Downloads\\无聊\\dsh-memory\\eval\\.run\\2026-12-09T09-48-56-866Z"
+  },
+  "engine": {
+    "node": "v26.13.0",
+    "fts": true,
+    "vecCount": 2145,
+    "emulation": "index.js:5804-5831"
+  },
+  "limits": {
+    "note": "库内时间范围以 db 为准；sessions 数见 session_ws"
+  },
+  "aggregates": {
+    "p@1": 0.5,
+    "recall@5": 0.6,
+    "recall@5_inject": 0.5,
+    "mrr@5": 0.55,
+    "precision@5": 0.12,
+    "fpr_inject": 0,
+    "injectChars_p50": 282,
+    "injectChars_p95": 393,
+    "dupSubjectTop3": 1.5,
+    "latencyMs_p50": 22,
+    "latencyMs_p95": 32,
+    "byTier": {
+      "A": {
+        "n": 6,
+        "p@1": 0.5,
+        "recall@5": 0.6667,
+        "mrr": 0.5833
+      },
+      "B": {
+        "n": 4,
+        "p@1": 0.5,
+        "recall@5": 0.5,
+        "mrr": 0.5
+      }
+    }
+  },
+  "samples": [
+    {
+      "id": "h01",
+      "tier": "A",
+      "query": "发布包里不包含哪些目录？",
+      "expected_ids": [
+        "m_mwa5xtk11885ff"
+      ],
+      "top5": [
+        {
+          "id": "m_mwahx0aqccbe39",
+          "rel": 0.2641
+        },
+        {
+          "id": "m_mwa6g39ec81c07",
+          "rel": 0.2637
+        },
+        {
+          "id": "m_mwcfap3467e373",
+          "rel": 0.247
+        },
+        {
+          "id": "m_mwa47t164ace50",
+          "rel": 0.21
+        },
+        {
+          "id": "m_mwajfvhd4cef99",
+          "rel": 0.1967
+        }
+      ],
+      "rank": -1,
+      "hit@1": 0,
+      "hit@5": 0,
+      "kept_ids": [],
+      "injectChars": 0,
+      "top3Subjects": []
+    },
+    {
+      "id": "h02",
+      "tier": "B",
+      "query": "这个插件包叫什么名字？",
+      "expected_ids": [
+        "m_mwa5xtjjb736c1"
+      ],
+      "top5": [
+        {
+          "id": "m_mwahx0aqccbe39",
+          "rel": 0.2329
+        },
+        {
+          "id": "m_mwdeb26adbd894",
+          "rel": 0.2215
+        },
+        {
+          "id": "m_mwd0uvew4a63e1",
+          "rel": 0.2134
+        },
+        {
+          "id": "m_mwdtzo8sed3e8f",
+          "rel": 0.1913
+        },
+        {
+          "id": "m_mwc98wfa2bcf0f",
+          "rel": 0.1905
+        }
+      ],
+      "rank": -1,
+      "hit@1": 0,
+      "hit@5": 0,
+      "kept_ids": [],
+      "injectChars": 0,
+      "top3Subjects": []
+    },
+    {
+      "id": "h03",
+      "tier": "B",
+      "query": "代码里怎么处理真实姓名？",
+      "expected_ids": [
+        "m_mwa6g3ah9b3b49"
+      ],
+      "top5": [
+        {
+          "id": "m_mwa6g3ah9b3b49",
+          "rel": 0.4021
+        },
+        {
+          "id": "m_mwrepln47cdebc",
+          "rel": 0.2621
+        },
+        {
+          "id": "m_mw3rsks6f1b2fe",
+          "rel": 0.2388
+        },
+        {
+          "id": "m_mx6b33wy37bbde",
+          "rel": 0.2267
+        },
+        {
+          "id": "m_mwaiivny1f9df0",
+          "rel": 0.1734
+        }
+      ],
+      "rank": 1,
+      "hit@1": 1,
+      "hit@5": 1,
+      "kept_ids": [
+        "m_mwa6g3ah9b3b49"
+      ],
+      "injectChars": 252,
+      "top3Subjects": [
+        "user"
+      ]
+    },
+    {
+      "id": "h04",
+      "tier": "A",
+      "query": "讲原理时你讨厌什么写法？",
+      "expected_ids": [
+        "m_mw9h38vod74949"
+      ],
+      "top5": [
+        {
+          "id": "m_mw9h38vod74949",
+          "rel": 0.2559
+        },
+        {
+          "id": "m_mwrepln47cdebc",
+          "rel": 0.2429
+        },
+        {
+          "id": "m_mwbymycdb7ef6c",
+          "rel": 0.1944
+        },
+        {
+          "id": "m_mw9ka7vb384caa",
+          "rel": 0.1773
+        },
+        {
+          "id": "m_mw7xuppueabbf7",
+          "rel": 0.158
+        }
+      ],
+      "rank": 1,
+      "hit@1": 1,
+      "hit@5": 1,
+      "kept_ids": [],
+      "injectChars": 0,
+      "top3Subjects": []
+    },
+    {
+      "id": "h05",
+      "tier": "A",
+      "query": "笔记链接要用什么格式？",
+      "expected_ids": [
+        "m_mw9h38vveae7aa"
+      ],
+      "top5": [
+        {
+          "id": "m_mwa2jqx3acef24",
+          "rel": 0.4902
+        },
+        {
+          "id": "m_mw9h38vveae7aa",
+          "rel": 0.4615
+        },
+        {
+          "id": "m_mwcfa01qbadf21",
+          "rel": 0.3555
+        },
+        {
+          "id": "m_mwa1udx05a8bf9",
+          "rel": 0.3447
+        },
+        {
+          "id": "m_mxfpz9sx5c6a71",
+          "rel": 0.3327
+        }
+      ],
+      "rank": 2,
+      "hit@1": 0,
+      "hit@5": 1,
+      "kept_ids": [
+        "m_mwa2jqx3acef24",
+        "m_mw9h38vveae7aa",
+        "m_mwcfa01qbadf21",
+        "m_mxfpz9sx5c6a71"
+      ],
+      "injectChars": 384,
+      "top3Subjects": [
+        "user",
+        "user",
+        "assistant"
+      ]
+    },
+    {
+      "id": "h06",
+      "tier": "A",
+      "query": "记东西怎么读才省 token？",
+      "expected_ids": [
+        "m_mw9h38vsf13479"
+      ],
+      "top5": [
+        {
+          "id": "m_mw9h38vsf13479",
+          "rel": 0.39
+        },
+        {
+          "id": "m_mw9ka7uv5606ab",
+          "rel": 0.3881
+        },
+        {
+          "id": "m_mw6alndj2f8207",
+          "rel": 0.3411
+        },
+        {
+          "id": "m_mwahx0ba31a654",
+          "rel": 0.3393
+        },
+        {
+          "id": "m_mw9ka7vme655e8",
+          "rel": 0.3272
+        }
+      ],
+      "rank": 1,
+      "hit@1": 1,
+      "hit@5": 1,
+      "kept_ids": [
+        "m_mw9h38vsf13479",
+        "m_mw9ka7uv5606ab",
+        "m_mwqoewic749fd6"
+      ],
+      "injectChars": 309,
+      "top3Subjects": [
+        "user",
+        "user",
+        "dsh"
+      ]
+    },
+    {
+      "id": "h07",
+      "tier": "A",
+      "query": "评分结果要在哪交？",
+      "expected_ids": [
+        "m_mw9h38wee06c75"
+      ],
+      "top5": [
+        {
+          "id": "m_mw9h38wee06c75",
+          "rel": 0.4588
+        },
+        {
+          "id": "m_mwfssksj6850e1",
+          "rel": 0.299
+        },
+        {
+          "id": "m_mx0rghzt5d7753",
+          "rel": 0.2857
+        },
+        {
+          "id": "m_mx6b31b3575fb3",
+          "rel": 0.2838
+        },
+        {
+          "id": "m_mx6b378p108f17",
+          "rel": 0.2619
+        }
+      ],
+      "rank": 1,
+      "hit@1": 1,
+      "hit@5": 1,
+      "kept_ids": [
+        "m_mw9h38wee06c75",
+        "m_mwfssksj6850e1",
+        "m_mx0rghzt5d7753",
+        "m_mx6b31b3575fb3"
+      ],
+      "injectChars": 393,
+      "top3Subjects": [
+        "user",
+        "win_desktop",
+        "user"
+      ]
+    },
+    {
+      "id": "h08",
+      "tier": "A",
+      "query": "跟我确认需求时你该怎么做？",
+      "expected_ids": [
+        "m_mwccq88b383574"
+      ],
+      "top5": [
+        {
+          "id": "m_mw3s1d5dbc5b7c",
+          "rel": 0.3552
+        },
+        {
+          "id": "m_mwdtzo8sed3e8f",
+          "rel": 0.3505
+        },
+        {
+          "id": "m_mwrepln47cdebc",
+          "rel": 0.2952
+        },
+        {
+          "id": "m_mxfpz8gid257a7",
+          "rel": 0.2648
+        },
+        {
+          "id": "m_mwqo3gwe0db17a",
+          "rel": 0.2633
+        }
+      ],
+      "rank": 19,
+      "hit@1": 0,
+      "hit@5": 0,
+      "kept_ids": [
+        "m_mw3s1d5dbc5b7c",
+        "m_mwdtzo8sed3e8f",
+        "m_mwrepln47cdebc"
+      ],
+      "injectChars": 362,
+      "top3Subjects": [
+        "user",
+        "user",
+        "user"
+      ]
+    },
+    {
+      "id": "h09",
+      "tier": "B",
+      "query": "插件现在有哪些要排查的问题？",
+      "expected_ids": [
+        "m_mwa47t26c14881"
+      ],
+      "top5": [
+        {
+          "id": "m_mwahx0aqccbe39",
+          "rel": 0.3988
+        },
+        {
+          "id": "m_mwdtzo8sed3e8f",
+          "rel": 0.3824
+        },
+        {
+          "id": "m_mwd45b64317b0f",
+          "rel": 0.3591
+        },
+        {
+          "id": "m_mwbygdd57194f4",
+          "rel": 0.3515
+        },
+        {
+          "id": "m_mwdeb26adbd894",
+          "rel": 0.3492
+        }
+      ],
+      "rank": -1,
+      "hit@1": 0,
+      "hit@5": 0,
+      "kept_ids": [
+        "m_mwahx0aqccbe39",
+        "m_mwdtzo8sed3e8f",
+        "m_mwdqxd764a3721"
+      ],
+      "injectChars": 340,
+      "top3Subjects": [
+        "user",
+        "user",
+        "user"
+      ]
+    },
+    {
+      "id": "h10",
+      "tier": "B",
+      "query": "子代理派得太少是谁的问题？",
+      "expected_ids": [
+        "m_mwaky3kg965069"
+      ],
+      "top5": [
+        {
+          "id": "m_mwaky3kg965069",
+          "rel": 0.6162
+        },
+        {
+          "id": "m_mwdpe7j895300f",
+          "rel": 0.4534
+        },
+        {
+          "id": "m_mw3s1d5dbc5b7c",
+          "rel": 0.27
+        },
+        {
+          "id": "m_mwdqnh7k509727",
+          "rel": 0.2662
+        },
+        {
+          "id": "m_mw7xuppueabbf7",
+          "rel": 0.2453
+        }
+      ],
+      "rank": 1,
+      "hit@1": 1,
+      "hit@5": 1,
+      "kept_ids": [
+        "m_mwaky3kg965069",
+        "m_mwdpe7j895300f"
+      ],
+      "injectChars": 282,
+      "top3Subjects": [
+        "user",
+        "user"
+      ]
+    }
+  ],
+  "negatives": []
+}

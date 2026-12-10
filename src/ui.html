@@ -34,6 +34,9 @@
   .item .meta { font-size: 12px; opacity: .55; }
   .group { margin: 14px 0; border: 1px solid #223; border-radius: 10px; padding: 8px 14px; background: #111726; }
   .group h3 { font-size: 13px; margin: 4px 0 6px; opacity: .9; }
+  .grid3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 10px; align-items: stretch; }
+  .grid3 .group { margin: 0; height: 100%; box-sizing: border-box; min-width: 0; }
+  .grid3 .item { word-break: break-word; }
 </style>
 </head>
 <body>
@@ -90,7 +93,7 @@ async function render() {
     else if (tab === "overview") await renderOverview(main);
     else if (tab === "browse") await renderBrowse(main);
     else if (tab === "review") await renderReview(main);
-    else renderMaintenance(main);
+    else await renderMaintenance(main);
   } catch (e) {
     main.innerHTML = "";
     main.append(
@@ -115,6 +118,17 @@ async function renderOverview(main) {
     (s.security?.apiKeyConfigured ? "Key 已配置" : "Key 未配置") + " · " +
     (s.security?.plaintextKey ? "旧明文仍在" : "无明文 Key") + " · API token " +
     (s.security?.apiTokenEnabled ? "已启用" : "未启用")));
+  // 2026-12-09（面板接线）：场景/线示例判定 + 注入总预算（只读）
+  const [unitRes, cfgRes] = await Promise.allSettled([api("/units"), api("/config")]);
+  if (unitRes.status === "fulfilled") {
+    const u = unitRes.value || {};
+    const budget = cfgRes.status === "fulfilled" ? cfgRes.value?.config?.inject?.maxChars ?? 900 : 900;
+    main.append(h("p", { class: "muted" },
+      "场景/线：示例「" + (u.sample?.query || "继续学 CSP") + "」→ " + (u.sample?.scene || "—") + " / " + (u.sample?.unit || "未命中线") +
+      " · 注入预算 ≤" + budget + " 字" + (u.reason ? " · " + u.reason : "")));
+  } else {
+    main.append(h("p", { class: "muted" }, "场景/线：读不到（" + (unitRes.reason?.message || unitRes.reason) + "）"));
+  }
   main.append(h("p", { class: "muted", style: "border-left:3px solid #2b3550;padding-left:10px" },
     "Key 只从环境变量读：设 DSH_MEMORY_API_KEY（或用 apiKeyEnv 指向别的变量名）后重启 DSH，面板不写明文。抽取开关打开后才会花钱，每次约 0.005 元，每月上限 20 元。"));
 }
@@ -148,7 +162,12 @@ async function renderConfig(main) {
           wrap.append(txt, h("button", { onclick: () => { set(f.key, ""); txt.textContent = "已清空，保存后生效。"; } }, "清空旧 Key"));
           return wrap;
         }
-        if (f.type === "bool") { const el = h("input", { type: "checkbox" }); el.checked = Boolean(get(f.key)); el.onchange = () => set(f.key, el.checked); return el; }
+        if (f.type === "bool" || f.type === "boolStr") {
+          const el = h("input", { type: "checkbox" });
+          el.checked = f.type === "boolStr" ? String(get(f.key) ?? "on") !== "off" : Boolean(get(f.key));
+          el.onchange = () => set(f.key, f.type === "boolStr" ? (el.checked ? "on" : "off") : el.checked);
+          return el;
+        }
         if (f.type === "select") { const el = h("select"); for (const o of f.options || []) el.append(h("option", { value: o }, o)); el.value = get(f.key) ?? ""; el.onchange = () => set(f.key, el.value); return el; }
         const el = h("input", { type: f.type === "number" ? "number" : f.type === "secret" ? "password" : "text" });
         el.value = get(f.key) ?? ""; el.style.minWidth = "240px";
@@ -239,7 +258,7 @@ async function renderReview(main) {
     main.append(box);
   }
 }
-function renderMaintenance(main) {
+async function renderMaintenance(main) {
   main.innerHTML = "";
   const out = h("pre");
   const run = async (action) => {
@@ -247,6 +266,66 @@ function renderMaintenance(main) {
     try { out.textContent = JSON.stringify(await api("/maintenance", "POST", { action }), null, 2); }
     catch (e) { out.textContent = "失败：" + e.message; }
   };
+  const [unitsR, sleepR, archR] = await Promise.allSettled([api("/units"), api("/sleep"), api("/archived?limit=50")]);
+  const units = unitsR.status === "fulfilled" ? unitsR.value : { reason: "读取失败" };
+  const sleepInfo = sleepR.status === "fulfilled" ? sleepR.value : { ok: false };
+  const arch = archR.status === "fulfilled" ? archR.value : { ok: false };
+  const fmt = (v) => { const ms = Number(v); return ms > 0 ? new Date(ms).toLocaleString("zh-CN", { hour12: false }) : "—"; };
+
+  const sceneBox = h("div", { class: "group" }, h("h3", {}, "场景与线"));
+  if (units.reason) sceneBox.append(h("div", { class: "muted" }, "读不到：" + units.reason));
+  else {
+    const sm = units.sample || {};
+    sceneBox.append(h("div", { class: "muted" }, "示例「" + (sm.query || "继续学 CSP") + "」→ " + (sm.scene || "—") + " / " + (sm.unit || "未命中线")));
+    for (const [name, row] of Object.entries(units.scenes || {}))
+      sceneBox.append(h("div", { class: "row" }, h("div", {}, name), h("span", { class: "muted" }, "relMin " + (row?.relMin ?? "—") + " · 预算 " + (row?.budget ?? "—") + " 字")));
+    sceneBox.append(h("h3", {}, "活跃线"));
+    const active = (units.units || []).filter((u) => u.status === "active");
+    if (!active.length) sceneBox.append(h("div", { class: "muted" }, "没有活跃线"));
+    for (const u of active)
+      sceneBox.append(h("div", { class: "item" },
+        h("div", {}, u.slug + " · " + (u.current_stage || "—")),
+        h("div", { class: "meta" }, "下一步：" + (u.next_step || "—") + " · 最近：" + (u.last_progress_at || "—"))));
+  }
+
+  const sleepBox = h("div", { class: "group" }, h("h3", {}, "睡眠"));
+  if (sleepInfo.ok === false) sleepBox.append(h("div", { class: "muted" }, "读不到：" + (sleepInfo.error || sleepInfo.reason || "未知错误")));
+  else {
+    sleepBox.append(h("div", { class: "muted" }, "上次成功：" + fmt(sleepInfo.lastOk) + " · 补跑 " + (sleepInfo.catchUpHours || 0) + " 小时"));
+    const jobs = sleepInfo.jobs || [];
+    if (!jobs.length) sleepBox.append(h("div", { class: "muted" }, "还没有睡眠作业"));
+    for (const job of jobs)
+      sleepBox.append(h("div", { class: "item" },
+        h("div", {}, String(job.key || "").split(":").slice(1).join(":") || job.key || "—"),
+        h("div", { class: "meta" }, (job.status || "—") + " · " + fmt(job.updated_at) + " · attempts " + (job.attempts ?? 0))));
+  }
+
+  const archBox = h("div", { class: "group" }, h("h3", {}, "归档管理 · 共 " + (arch.total || 0) + " 条"));
+  if (arch.ok === false) archBox.append(h("div", { class: "muted" }, "读不到：" + (arch.error || arch.reason || "未知错误")));
+  else {
+    const checked = new Set();
+    const list = h("div");
+    const items = arch.items || [];
+    if (!items.length) list.append(h("div", { class: "muted" }, "没有归档事实"));
+    for (const it of items) {
+      const cb = h("input", { type: "checkbox" });
+      cb.onchange = () => { if (cb.checked) checked.add(it.id); else checked.delete(it.id); };
+      list.append(h("div", { class: "item" },
+        cb,
+        h("span", {}, " " + String(it.value || "").slice(0, 120)),
+        h("div", { class: "meta" }, (it.subject || "—") + " / " + (it.predicate || "—") + " · " + (it.created_at || ""))));
+    }
+    archBox.append(list);
+    archBox.append(h("div", { class: "row" },
+      h("button", { onclick: async () => {
+        const ids = [...checked];
+        if (!ids.length) return;
+        try { const r = await api("/restore-archived", "POST", { ids }); alert("已恢复 " + (r.restored || 0) + " 条"); render(); }
+        catch (e) { alert("恢复失败：" + e.message); }
+      } }, "恢复选中"),
+      h("span", { class: "muted" }, "每批 ≤50 条")));
+  }
+
   main.append(h("div", { class: "row" },
     h("button", { onclick: () => run("rebuild") }, "重建索引"),
     h("button", { onclick: () => run("decay") }, "执行遗忘扫描"),
@@ -258,8 +337,9 @@ function renderMaintenance(main) {
         const r = await api("/export", "POST", { path: picked.path });
         out.textContent = "已导出 " + r.count + " 条到\n" + r.path;
       } catch (e) { out.textContent = "导出失败：" + e.message; }
-    } }, "导出记忆")),
-    out);
+    } }, "导出记忆")));
+  main.append(h("div", { class: "grid3" }, sceneBox, sleepBox, archBox));
+  main.append(out);
 }
 render();
 </script>

@@ -15,3 +15,7 @@ Thumbs.db
 .npm-cache/
 PLAN.md
 .tmp-test/
+eval/.run/
+eval/data/runs/
+eval/data/.holdout/
+

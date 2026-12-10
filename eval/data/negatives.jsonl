@@ -1,0 +1,10 @@
+{"id":"n01","kind":"out_of_corpus","query":"怎么给 nginx 配反向代理和 gzip？","why":"库里无 nginx"}
+{"id":"n02","kind":"out_of_corpus","query":"Rust 的 tokio 里 select! 和 join! 有什么区别？","why":"库里无 tokio"}
+{"id":"n03","kind":"out_of_corpus","query":"Kafka 消费者组 rebalance 卡住怎么排查？","why":"库里无 kafka"}
+{"id":"n04","kind":"out_of_corpus","query":"Docker 镜像怎么瘦身到 100MB 以下？","why":"库里无 docker"}
+{"id":"n05","kind":"near_miss","query":"我的 MacBook 序列号是多少？","why":"只有 Windows 机器"}
+{"id":"n06","kind":"near_miss","query":"iPhone 电池健康度掉到多少要换？","why":"无 iPhone 信息"}
+{"id":"n07","kind":"near_miss","query":"我家路由器的管理密码是什么？","why":"无路由器信息"}
+{"id":"n08","kind":"near_miss","query":"Linux 服务器 SSH 端口改成多少了？","why":"无 Linux 服务器"}
+{"id":"n09","kind":"chitchat","query":"早","why":"寒暄不应命中事实"}
+{"id":"n10","kind":"chitchat","query":"继续","why":"无信息量的续行"}

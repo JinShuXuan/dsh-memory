@@ -162,6 +162,18 @@ function buttons(node, acc = []) {
 }
 const buttonText = (b) => flatText(b.children || []).trim();
 
+/** 收集渲染树里的 host <input>（维护页归档勾选 / 配置页开关）。 */
+function inputs(node, acc = []) {
+  if (!node || typeof node !== "object") return acc;
+  if (Array.isArray(node)) {
+    for (const child of node) inputs(child, acc);
+    return acc;
+  }
+  if (node.tag === "input") acc.push(node);
+  if (node.children) inputs(node.children, acc);
+  return acc;
+}
+
 // ── 假 fetch ───────────────────────────────────────────────────────────────
 const BASE0 = "/api/dsh-memory";
 // 待审队列夹具：默认空，⑤ 号用例往里塞数据
@@ -203,10 +215,50 @@ const fakeFetch = async (url, init = {}) => {
     posts.push({ path, body });
   }
   if (mode401) return { ok: false, status: 401, json: async () => ({ ok: false, message: "unauthorized" }) };
+  if (path.includes("/restore-archived") && method === "POST") {
+    return { ok: true, status: 200, json: async () => ({ ok: true, data: { ok: true, restored: (posts.at(-1)?.body?.ids || []).length } }) };
+  }
   if (path.endsWith("/diag")) return { ok: true, status: 200, json: async () => ({ ok: true, data: DIAG }) };
   if (path.endsWith("/stats")) return { ok: true, status: 200, json: async () => ({ ok: true, data: STATS }) };
   if (path.endsWith("/browse")) return { ok: true, status: 200, json: async () => ({ ok: true, data: { mode: "facts", total: 1, rows: [{ id: "abcdef12345", subject: "user", predicate: "likes", value: "鱼", pinned: 0, short_id: "#12345" }] } }) };
   if (path.endsWith("/pending")) return { ok: true, status: 200, json: async () => ({ ok: true, data: PENDING }) };
+  // 2026-12-09（面板接线）：新路由夹具
+  if (path.includes("/units")) {
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        ok: true,
+        data: {
+          scenes: { engineering: { relMin: 0.22, budget: 500 }, study: { relMin: 0.22, budget: 500 }, general: { relMin: 0.28, budget: 350 } },
+          units: [
+            { slug: "csp-2026", kind: "study", status: "active", current_stage: "DFS 已讲", next_step: "BFS 讲完", last_progress_at: "2026-12-07" },
+          ],
+          sample: { query: "继续学 CSP", scene: "study", unit: "csp-2026" },
+        },
+      }),
+    };
+  }
+  if (path.includes("/sleep")) {
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        ok: true,
+        data: { ok: true, lastOk: 1765000000000, catchUpHours: 20, jobs: [{ id: "sleep:2026-12-08:maintain", key: "2026-12-08:maintain", status: "ok", attempts: 1, updated_at: 1765000000000 }] },
+      }),
+    };
+  }
+  if (path.includes("/archived")) {
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        ok: true,
+        data: { ok: true, total: 2, items: [{ id: "arch_1", value: "归档事实一", subject: "user", predicate: "prefers", created_at: "2026-12-01" }, { id: "arch_2", value: "归档事实二", subject: "dsh", predicate: "uses", created_at: "2026-12-02" }] },
+      }),
+    };
+  }
   if (path.endsWith("/config")) {
     return {
       ok: true,
@@ -214,11 +266,13 @@ const fakeFetch = async (url, init = {}) => {
       json: async () => ({
         ok: true,
         data: {
-          config: { root: "D:\\memory", extractor: { enabled: true, apiKey: "sk-…abcd" } },
+          config: { root: "D:\\memory", extractor: { enabled: true, apiKey: "sk-…abcd" }, units: { enabled: true }, extract: { gate: "on" }, inject: { maxChars: 900 } },
           schema: [
             { group: "基础", key: "root", type: "dir", label: "记忆库路径" },
             { group: "抽取", key: "extractor.apiKey", type: "secret", label: "API Key" },
             { group: "抽取", key: "extractor.enabled", type: "bool", label: "启用抽取" },
+            { group: "新能力", key: "units.enabled", type: "bool", label: "场景/线模型" },
+            { group: "新能力", key: "extract.gate", type: "boolStr", label: "写入硬闸" },
           ],
           skipped: ["extractor.apiKey"],
           restartRequired: false,
@@ -295,6 +349,11 @@ async function main() {
   assert.ok(settingsText.includes("v0.3.0"), "状态条应显示包版本");
   assert.ok(settingsText.includes("user"), "概览应显示主语分布");
   assert.ok(settingsText.includes("事实"), "概览应显示类型分布");
+  // 2026-12-09（面板接线）：概览新增场景/线示例判定 + 注入预算
+  assert.ok(settingsText.includes("场景/线（示例判定）"), `概览缺少场景/线卡片，实际：${settingsText.slice(0, 500)}`);
+  assert.ok(settingsText.includes("继续学 CSP") && settingsText.includes("study"), "概览应显示示例判定 study");
+  assert.ok(settingsText.includes("csp-2026"), "概览应显示命中的线");
+  assert.ok(settingsText.includes("注入预算 ≤900"), `概览应显示注入预算 900，实际：${settingsText.slice(0, 500)}`);
 
   const sideComp = regs[1].fn();
   const sideTree = await renderRoot(sideComp, { size: 18, active: false });
@@ -315,6 +374,8 @@ async function main() {
       tabBtn.props.onClick?.();
       const cfgTree = await rerender();
       assert.ok(flatText(cfgTree).includes("API Key"), "配置页应渲染密钥字段");
+      assert.ok(flatText(cfgTree).includes("场景/线模型"), "配置页应渲染 units.enabled 开关行");
+      assert.ok(flatText(cfgTree).includes("写入硬闸"), "配置页应渲染 extract.gate 开关行");
       const saveBtn = buttons(cfgTree).find((b) => buttonText(b) === "保存");
       assert.ok(saveBtn, "配置页缺少保存按钮");
       saveBtn.props.onClick?.();
@@ -328,6 +389,8 @@ async function main() {
   assert.ok(!bodyRaw.includes("…") && !bodyRaw.includes("***"), `POST /config 回传了掩码占位符：${bodyRaw}`);
   assert.equal(cfgPost.body?.extractor?.apiKey, undefined, "掩码 apiKey 不应写回");
   assert.equal(cfgPost.body?.root, "D:\\memory", "非密钥字段应正常回传");
+  assert.equal(cfgPost.body?.units?.enabled, true, "units.enabled 应作为布尔开关回传");
+  assert.equal(cfgPost.body?.extract?.gate, "on", "extract.gate 应以字符串 on/off 回传");
 
   // ⑤ 审批：目标是助手事实的重放疑点折叠成计数，展开后才出现正文；疑点始终只能驳回
   PENDING.push(
@@ -384,6 +447,38 @@ async function main() {
     },
   });
 
+  // ⑥ 维护页：场景与线 / 睡眠 / 归档管理 三卡 + 勾选恢复
+  posts.length = 0;
+  await renderRoot(settingsComp, {}, {
+    interact: async (tree, rerender) => {
+      const maintTab = buttons(tree).find((b) => buttonText(b) === "维护");
+      assert.ok(maintTab, "找不到「维护」页签按钮");
+      maintTab.props.onClick?.();
+      const maintTree = await rerender();
+      const maintText = flatText(maintTree);
+      assert.ok(maintText.includes("场景与线"), `维护页缺少场景与线卡片，实际：${maintText.slice(0, 500)}`);
+      assert.ok(maintText.includes("继续学 CSP") && maintText.includes("study / csp-2026"), `缺少示例判定，实际：${maintText.slice(0, 500)}`);
+      assert.ok(maintText.includes("BFS 讲完"), "活跃线应显示下一步");
+      assert.ok(maintText.includes("睡眠") && maintText.includes("20 小时"), "睡眠卡片应显示补跑小时");
+      assert.ok(maintText.includes("上次成功"), "睡眠卡片应显示上次成功时间");
+      assert.ok(maintText.includes("归档管理") && maintText.includes("共 2 条"), "归档卡片应显示总数");
+      assert.ok(maintText.includes("归档事实一"), "归档卡片应列出事实");
+      const boxes = inputs(maintTree).filter((i) => i.props?.type === "checkbox");
+      assert.equal(boxes.length, 2, `两条归档应各有一个勾选框，实际 ${boxes.length}`);
+      boxes[0].props.onChange?.({ target: { checked: true } });
+      const checkedTree = await rerender();
+      const restoreBtn = buttons(checkedTree).find((b) => buttonText(b).startsWith("恢复选中"));
+      assert.ok(restoreBtn, "缺少「恢复选中」按钮");
+      restoreBtn.props.onClick?.();
+      await sleep();
+      await sleep();
+      const restorePost = posts.filter((p) => p.path.endsWith("/restore-archived")).at(-1);
+      assert.ok(restorePost, "恢复时没有 POST /restore-archived");
+      assert.deepEqual(restorePost.body?.ids, ["arch_1"], `恢复 ids 不对：${JSON.stringify(restorePost.body)}`);
+      assert.ok(flatText(await rerender()).includes("已恢复 1 条"), "恢复成功后应显示结果文案");
+    },
+  });
+
   // ③ 401：换一个 ESM 实例（模块内探测缓存不共享），全 401 时必须渲染出 401 与 base
   mode401 = true;
   const def401 = await loadClient("unauthorized");
@@ -396,7 +491,7 @@ async function main() {
   assert.ok(errorText.includes(BASE0), "401 场景应显示实际 base");
   assert.ok(errorText.includes("重试"), "401 场景应提供重试按钮");
 
-  console.log("PASS client smoke: 3 slots, inject deep-equal, render ok, config mask-safe, review fold ok, 401 banner ok");
+  console.log("PASS client smoke: 3 slots, inject deep-equal, render ok, scene line ok, config mask-safe + new switches, maintenance 3 cards + restore, review fold ok, 401 banner ok");
 }
 
 try {

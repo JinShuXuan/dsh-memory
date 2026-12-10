@@ -23,6 +23,19 @@ export const DEFAULTS = {
   toolMinRel: 0.22, // 工具侧（memory_search）相关度下限；与 hitMinRel 分开，便于单独调
   // 2026-11-13（S1）：L0 硬约束层，取用户拍板类事实，每轮必带、不占 sessionInjects 配额
   rules: { enabled: true, max: 10, charsEach: 40 },
+  // 2026-12-09（units）：线模型与场景路由。units.enabled=false → sceneOf 返回空表，等价未接补丁。
+  units: {
+    enabled: true,
+    indexDir: "D:\\dsh-repo\\units",
+    activeWindowDays: 14,
+    maxActiveLines: 2,
+    charsEach: 100,
+  },
+  scene: { enabled: true, injectCharsMax: 900 },
+  // 2026-12-09（P1）：注入总预算 + 读时去冗余。两个 enabled 各自独立，全关 = 回到 hitsChars/rulesChars 旧口径
+  // maxChars 900 = 常驻卡 + 命中块；台账 ledgerChars 另计（日志里分开记）
+  inject: { enabled: true, maxChars: 900, cardChars: 480, ledgerChars: 100, minHits: 2, valueChars: 80 },
+  diversify: { enabled: true, maxPerSubject: 2, simMax: 0.85, simN: 3 },
   extractor: {
     enabled: false,
     baseURL: "",
@@ -32,6 +45,9 @@ export const DEFAULTS = {
     maxFactsPerTurn: 5,
     timeoutMs: 20000,
   },
+  // 2026-12-09（P2）：写入硬闸。off 时 gateFact 第一行即 pass，行为回到改动前。
+  // 不能叫顶层 gate：那是注入闸门（off|shadow|assist），同名会互相误关（详案 §3.3）。
+  extract: { gate: "on" }, // on | off；gateEnabled 也认 extractor.gate，兼容两种写法
   promote: { enabled: true, minAtoms: 5 },
   link: {
     enabled: true,
@@ -78,6 +94,11 @@ export const DEFAULTS = {
     idleMin: 30, // 距最后一次活动（meta.last_active_at）≥ 这么多分钟才算空闲
     window: ["01:00", "06:00"], // 本地时间区间，支持跨零点（如 ["23:00","04:00"]）
     maxCallsPerNight: 8, // 本夜最多跑几个作业（一轮最多 4 个：向量/抽取/维护/重放）
+    // 2026-12-09（sleep 优化）：窗口外补跑与单轮节流；缺省值保持旧行为
+    catchUpHours: 20, // 距上次成功 ≥ 这么多小时且空闲，允许窗口外补跑 local 级作业（不占当夜额度）
+    tickMs: 300000, // 睡眠调度轮询间隔（5 分钟）
+    maxPassMs: 900000, // 单轮最多占用时长（15 分钟）
+    maxLlmCallsPerNight: 24, // 单夜 LLM 级作业（extract/abstract/replay）最大调用
   },
   budget: { monthlyYuan: 20, costPerCallYuan: 0.005 },
   // 2026-11-11 索引地基：两者任一置 false 即回到旧行为（LIKE 兜底 / RRF 排序）

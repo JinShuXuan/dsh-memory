@@ -127,6 +127,11 @@ window.__ModuleLoader__.load({
 
       // ── 小工具 ─────────────────────────────────────────────────────────────
       const n = (v) => (typeof v === "number" && Number.isFinite(v) ? v.toLocaleString("zh-CN") : String(v ?? 0));
+      // 维护页时间戳统一格式（睡眠作业 updated_at 是毫秒数）
+      const fmtTime = (v) => {
+        const ms = Number(v);
+        return ms > 0 ? new Date(ms).toLocaleString("zh-CN", { hour12: false }) : "—";
+      };
       const getPath = (obj, key) => String(key).split(".").reduce((o, k) => (o == null ? undefined : o[k]), obj);
       const setPath = (obj, key, value) => {
         const keys = String(key).split(".");
@@ -404,6 +409,38 @@ window.__ModuleLoader__.load({
       }
 
       // ── 概览 ───────────────────────────────────────────────────────────────
+      /** 2026-12-09（面板接线）：场景/线示例判定 + 注入总预算（只读，失败静默降级）。 */
+      function SceneLine() {
+        const [units, setUnits] = React.useState(null);
+        const [cfg, setCfg] = React.useState(null);
+        React.useEffect(() => {
+          let alive = true;
+          (async () => {
+            const [u, c] = await Promise.allSettled([call("/units"), call("/config")]);
+            if (!alive) return;
+            if (u.status === "fulfilled") setUnits(u.value);
+            else setUnits({ reason: String(u.reason?.message || u.reason || "读取失败") });
+            if (c.status === "fulfilled") setCfg(c.value?.config || null);
+          })();
+          return () => {
+            alive = false;
+          };
+        }, []);
+        return h(Card, null,
+          h("div", { style: { ...S.row, justifyContent: "space-between" } },
+            h("strong", null, "场景/线（示例判定）"),
+            h(Dim, null, `注入预算 ≤${n(cfg?.inject?.maxChars ?? 900)} 字`),
+          ),
+          units?.reason
+            ? h(Dim, null, `读不到线索引：${units.reason}`)
+            : h("div", { style: { ...S.row, marginTop: 6, fontSize: 12 } },
+                h("span", null, `示例「${units?.sample?.query || "继续学 CSP"}」→ ${units?.sample?.scene || "—"}`),
+                h("span", { style: S.dim }, "·"),
+                h("span", null, `线 ${units?.sample?.unit || "未命中"}`),
+              ),
+        );
+      }
+
       function Overview(props) {
         const { p, onGoto } = props || {};
         const s = p.stats || {};
@@ -440,6 +477,7 @@ window.__ModuleLoader__.load({
                 )
               : h(Dim, null, "还没有注入记录：session_state 为空，配额从当前会话开始累计"),
           ),
+          h(SceneLine, null),
           h(Card, null,
             h("div", { style: { ...S.row, justifyContent: "space-between" } },
               h("strong", null, "通道"),
@@ -753,6 +791,22 @@ window.__ModuleLoader__.load({
       function Maintenance() {
         const [out, setOut] = React.useState("");
         const [busy, setBusy] = React.useState("");
+        // 2026-12-09（面板接线）：三块卡片分别读 /units、/sleep、/archived，任一失败不影响其它两块
+        const [units, setUnits] = React.useState(null);
+        const [sleepInfo, setSleepInfo] = React.useState(null);
+        const [arch, setArch] = React.useState(null);
+        const [sel, setSel] = React.useState([]);
+        const [notice, setNotice] = React.useState("");
+        const loadPanels = React.useCallback(async () => {
+          const [u, s, a] = await Promise.allSettled([call("/units"), call("/sleep"), call("/archived?limit=50")]);
+          const errText = (r) => String(r.reason?.message || r.reason || "读取失败");
+          setUnits(u.status === "fulfilled" ? u.value : { reason: errText(u) });
+          setSleepInfo(s.status === "fulfilled" ? s.value : { ok: false, error: errText(s) });
+          setArch(a.status === "fulfilled" ? a.value : { ok: false, error: errText(a) });
+        }, []);
+        React.useEffect(() => {
+          loadPanels();
+        }, [loadPanels]);
         const run = async (action, confirmText) => {
           if (confirmText && !window.confirm(confirmText)) return;
           setBusy(action);
@@ -783,6 +837,30 @@ window.__ModuleLoader__.load({
             setBusy("");
           }
         };
+        const toggle = (id) =>
+          setSel((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
+        const restoreSel = async () => {
+          const ids = [...sel];
+          if (!ids.length) return;
+          setBusy("restore-archived");
+          setNotice("");
+          try {
+            const r = await call("/restore-archived", "POST", { ids });
+            setNotice(`已恢复 ${r?.restored ?? 0} 条归档事实`);
+            setSel([]);
+            await loadPanels();
+          } catch (error) {
+            setNotice("恢复失败：" + (error?.message || error));
+          } finally {
+            setBusy("");
+          }
+        };
+        const sceneRows = units?.scenes && typeof units.scenes === "object" ? Object.entries(units.scenes) : [];
+        const active = Array.isArray(units?.units) ? units.units.filter((u) => u.status === "active") : [];
+        const jobs = Array.isArray(sleepInfo?.jobs) ? sleepInfo.jobs : [];
+        const archived = Array.isArray(arch?.items) ? arch.items : [];
+        const cardStyle = { minWidth: 0, height: "100%", display: "flex", flexDirection: "column", wordBreak: "break-word" };
+        const listStyle = { overflow: "auto", maxHeight: 230, paddingRight: 2 };
         return h("div", { style: { display: "flex", flexDirection: "column", gap: 10 } },
           h("div", { style: { ...S.row } },
             MAINT_ACTIONS.map((a) => h(Btn, { key: a.key, disabled: Boolean(busy), onClick: () => void run(a.key, a.confirm) },
@@ -792,6 +870,96 @@ window.__ModuleLoader__.load({
           h("div", { style: { display: "flex", flexDirection: "column", gap: 2 } },
             MAINT_ACTIONS.filter((a) => a.warn).map((a) => h(Dim, { key: a.key }, `· ${a.label}：${a.warn}`)),
           ),
+          // 三卡等高：grid 默认 stretch，卡片自身撑满整行
+          h("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(280px,1fr))", gap: 10, alignItems: "stretch" } },
+            h(Card, { style: cardStyle },
+              h("div", { style: { ...S.row, justifyContent: "space-between" } },
+                h("strong", null, "场景与线"),
+                h(Dim, null, units?.reason ? "不可用" : `${active.length} 条活跃线`),
+              ),
+              units === null
+                ? h(Dim, null, T.loading)
+                : units?.reason
+                  ? h(Dim, null, `读不到：${units.reason}`)
+                  : h("div", { style: { ...listStyle, marginTop: 4 } },
+                      h("div", { style: { fontSize: 11.5, marginBottom: 4 } },
+                        `示例「${units.sample?.query || "继续学 CSP"}」→ ${units.sample?.scene || "—"} / ${units.sample?.unit || "未命中线"}`),
+                      sceneRows.length
+                        ? sceneRows.map(([name, row]) =>
+                            h("div", { key: name, style: { display: "flex", justifyContent: "space-between", gap: 6, fontSize: 11.5, lineHeight: 1.7, borderTop: S.line } },
+                              h("span", null, name),
+                              h(Dim, null, `relMin ${row?.relMin ?? "—"} · 预算 ${row?.budget ?? "—"} 字`),
+                            ))
+                        : h(Dim, null, T.empty),
+                      h("div", { style: { fontWeight: 600, fontSize: 12, margin: "8px 0 2px" } }, "活跃线"),
+                      active.length
+                        ? active.map((u) =>
+                            h("div", { key: u.slug, style: { borderTop: S.line, padding: "4px 0", fontSize: 11.5 } },
+                              h("div", { style: { fontWeight: 600 } }, u.slug),
+                              h("div", null, `阶段：${u.current_stage || "—"}`),
+                              h("div", null, `下一步：${u.next_step || "—"}`),
+                              h(Dim, null, `最近进度：${u.last_progress_at || "—"}`),
+                            ))
+                        : h(Dim, null, "没有活跃线"),
+                    ),
+            ),
+            h(Card, { style: cardStyle },
+              h("div", { style: { ...S.row, justifyContent: "space-between" } },
+                h("strong", null, "睡眠"),
+                h(Dim, null, `补跑 ${n(sleepInfo?.catchUpHours ?? 0)} 小时`),
+              ),
+              sleepInfo === null
+                ? h(Dim, null, T.loading)
+                : sleepInfo?.ok === false
+                  ? h(Dim, null, `读不到：${sleepInfo.error || sleepInfo.reason || "未知错误"}`)
+                  : h("div", { style: { ...listStyle, marginTop: 4 } },
+                      h("div", { style: { fontSize: 11.5, marginBottom: 4 } }, `上次成功：${fmtTime(sleepInfo.lastOk)}`),
+                      jobs.length
+                        ? jobs.map((job) =>
+                            h("div", { key: job.id || job.key, style: { borderTop: S.line, padding: "4px 0", fontSize: 11.5 } },
+                              h("div", { style: { display: "flex", justifyContent: "space-between", gap: 6 } },
+                                h("span", { style: { fontWeight: 600 } }, String(job.key || "").split(":").slice(1).join(":") || job.key || "—"),
+                                h("span", { style: job.status === "ok" ? S.ok : job.status === "failed" ? S.danger : S.dim }, job.status || "—"),
+                              ),
+                              h(Dim, null, `${fmtTime(job.updated_at)} · attempts ${job.attempts ?? 0}`),
+                            ))
+                        : h(Dim, null, "还没有睡眠作业"),
+                    ),
+            ),
+            h(Card, { style: cardStyle },
+              h("div", { style: { ...S.row, justifyContent: "space-between" } },
+                h("strong", null, "归档管理"),
+                h(Dim, null, arch?.ok === false ? "不可用" : `共 ${n(arch?.total ?? 0)} 条`),
+              ),
+              arch === null
+                ? h(Dim, null, T.loading)
+                : arch?.ok === false
+                  ? h(Dim, null, `读不到：${arch.error || arch.reason || "未知错误"}`)
+                  : h("div", { style: { ...listStyle, marginTop: 4 } },
+                      archived.length
+                        ? archived.map((item) =>
+                            h("label", { key: item.id, style: { display: "flex", gap: 6, alignItems: "flex-start", borderTop: S.line, padding: "4px 0", fontSize: 11.5, cursor: "pointer" } },
+                              h("input", {
+                                type: "checkbox",
+                                checked: sel.includes(item.id),
+                                onChange: () => toggle(item.id),
+                                style: { accentColor: "var(--accent,#4c8dff)", marginTop: 2 },
+                              }),
+                              h("span", { style: { flex: 1, minWidth: 0 } },
+                                h("span", { style: { display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, String(item.value || "").slice(0, 80)),
+                                h("span", { style: { ...S.dim, fontSize: 10.5 } }, `${item.subject || "—"} / ${item.predicate || "—"} · ${item.created_at || ""}`),
+                              ),
+                            ))
+                        : h(Dim, null, "没有归档事实"),
+                      h("div", { style: { ...S.row, marginTop: 8 } },
+                        h(Btn, { disabled: !sel.length || busy === "restore-archived", onClick: () => void restoreSel() },
+                          busy === "restore-archived" ? "恢复中…" : `恢复选中${sel.length ? `（${sel.length}）` : ""}`),
+                        h(Dim, null, "每批 ≤50 条"),
+                      ),
+                    ),
+            ),
+          ),
+          notice ? h(Dim, null, notice) : null,
           out ? h("pre", { style: { ...S.card, fontSize: 11, whiteSpace: "pre-wrap", margin: 0, maxHeight: 320, overflow: "auto" } }, out) : null,
         );
       }
@@ -936,10 +1104,19 @@ window.__ModuleLoader__.load({
                           ),
                           h("span", { style: { ...S.dim, fontSize: 11 } }, "填在这里 = 明文存 config.json（0600）；不填就走环境变量。"),
                         )
-                      : f.type === "bool"
+                      : f.type === "bool" || f.type === "boolStr"
                         ? h("label", { style: { ...S.row, gap: 6, cursor: "pointer", flex: "1 1 220px", paddingTop: 2 } },
-                            h("input", { type: "checkbox", checked: Boolean(value), style: { accentColor: "var(--accent,#4c8dff)" }, onChange: (e) => setDraft((d) => setPath({ ...d }, f.key, e.target.checked)) }),
-                            h("span", { style: { fontSize: 12, opacity: 0.75 } }, value ? "开" : "关"),
+                            h("input", {
+                              type: "checkbox",
+                              checked: f.type === "boolStr" ? String(value ?? "on") !== "off" : Boolean(value),
+                              style: { accentColor: "var(--accent,#4c8dff)" },
+                              onChange: (e) =>
+                                setDraft((d) =>
+                                  setPath({ ...d }, f.key, f.type === "boolStr" ? (e.target.checked ? "on" : "off") : e.target.checked),
+                                ),
+                            }),
+                            h("span", { style: { fontSize: 12, opacity: 0.75 } },
+                              f.type === "boolStr" ? (String(value) === "off" ? "关" : "开") : value ? "开" : "关"),
                           )
                         : h("div", { style: { flex: "1 1 260px", display: "flex", flexDirection: "column", gap: 3 } },
                             h("input", {

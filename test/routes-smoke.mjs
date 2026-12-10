@@ -2,7 +2,11 @@
 // 挂出 /api/dsh-memory/*，且 handler 是 Node 风格的 (req,res)。
 // 这套断言就是 2026-11-11 那次「UI 全 404」的回归防线。
 import assert from "node:assert/strict";
-import { attachService } from "../src/service.js";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { attachService, __internal } from "../src/service.js";
 
 const routes = new Map();
 const webServer = {
@@ -38,11 +42,11 @@ attachService(ctx, store, api);
 
 // ── 1. 注册了什么 ─────────────────────────────────────────────────────────
 const PREFIX = "/api/dsh-memory";
-for (const path of ["/ui", "/stats", "/overview", "/list", "/pending", "/approve", "/reject", "/delete", "/restore", "/maintenance", "/config", "/diag", "/browse", "/pin", "/open", "/open-env", "/export"]) {
+for (const path of ["/ui", "/stats", "/overview", "/list", "/pending", "/approve", "/reject", "/delete", "/restore", "/maintenance", "/config", "/diag", "/browse", "/pin", "/open", "/open-env", "/export", "/units", "/sleep", "/archived", "/restore-archived"]) {
   assert.ok(routes.has(PREFIX + path), `缺少路由 ${PREFIX}${path}`);
 }
 // 客户端实际会 fetch 的路径必须在服务端存在（两侧契约对齐）
-for (const path of ["/stats", "/overview", "/list", "/pending", "/browse", "/pin", "/config", "/dialog/dir", "/dialog/export", "/export", "/maintenance", "/open-env", "/update", "/fact", "/ledger", "/ledger-update", "/normalize", "/probe", "/skill", "/audit"]) {
+for (const path of ["/stats", "/overview", "/list", "/pending", "/browse", "/pin", "/config", "/dialog/dir", "/dialog/export", "/export", "/maintenance", "/open-env", "/update", "/fact", "/ledger", "/ledger-update", "/normalize", "/probe", "/skill", "/audit", "/units", "/sleep", "/archived", "/restore-archived"]) {
   assert.ok(routes.has(PREFIX + path), `客户端调用的 ${path} 服务端未注册`);
 }
 assert.ok(![...routes.keys()].some((p) => p.startsWith("/api/jinshuxuan")), "不应再注册旧的 scope 前缀");
@@ -184,4 +188,90 @@ await routes
 assert.notEqual(siteRes.status, 401, "浏览器同源请求不应被 token 挡");
 delete process.env.DSH_MEMORY_API_TOKEN;
 
-console.log(`PASS routes smoke: ${routes.size} routes on ${PREFIX}, ${PREFIX}/ui 吐 HTML, 405 / 坏 JSON 500 / 缺 store 兜底 / 跨站 403 / 跨站 token / 面板 Key 可写且回传掩码`);
+// ── 3. 2026-12-09（面板接线）：/units /sleep /archived /restore-archived ─────
+const unitsRes = fakeRes();
+await routes.get(PREFIX + "/units").handler(fakeReq("GET"), unitsRes);
+assert.equal(unitsRes.status, 200, "GET /units 应为 200");
+assert.ok(Array.isArray(unitsRes.json.data.units), "/units units 应为数组");
+assert.equal(unitsRes.json.data.sample.query, "继续学 CSP");
+
+const unitsDir = mkdtempSync(join(tmpdir(), "dshmem-units-"));
+try {
+  writeFileSync(
+    join(unitsDir, "index.json"),
+    JSON.stringify({ units: [{ slug: "csp-2026", kind: "study", status: "active", keywords: ["csp"], current_stage: "DFS", next_step: "BFS", last_progress_at: "2026-12-07" }] }),
+  );
+  writeFileSync(join(unitsDir, "scenarios.json"), JSON.stringify({ scenes: { study: { relMin: 0.22, budget: 500 } } }));
+  const u = __internal.unitsOf({ units: { indexDir: unitsDir } });
+  assert.equal(u.ok, true);
+  assert.equal(u.sample.scene, "study");
+  assert.equal(u.sample.unit, "csp-2026");
+  assert.equal(u.units[0].next_step, "BFS");
+  assert.ok(u.scenes.study, "应读到场景表");
+  // 读不到目录：空表 + reason，不抛错
+  const missing = __internal.unitsOf({ units: { indexDir: join(unitsDir, "__nope__") } });
+  assert.deepEqual(missing.units, [], "读不到时 units 应为空");
+  assert.match(String(missing.reason), /读不到/);
+} finally {
+  rmSync(unitsDir, { recursive: true, force: true });
+}
+
+// 缺 store：/sleep /archived 返回 ok:false + reason（200 信封，不抛）
+const sleepRes = fakeRes();
+await routes.get(PREFIX + "/sleep").handler(fakeReq("GET"), sleepRes);
+assert.equal(sleepRes.status, 200, "GET /sleep 应为 200");
+assert.equal(sleepRes.json.data.ok, false, "缺 store 时 /sleep 应 ok:false");
+assert.equal(typeof sleepRes.json.data.reason, "string");
+
+const archivedRes = fakeRes();
+await routes.get(PREFIX + "/archived").handler(fakeReq("GET"), archivedRes);
+assert.equal(archivedRes.status, 200, "GET /archived 应为 200");
+assert.equal(archivedRes.json.data.ok, false, "缺 store 时 /archived 应 ok:false");
+
+// 批量恢复：只收数组、每批 ≤50
+for (const [body, code] of [
+  [{ ids: "x" }, "BAD_ARGS"],
+  [{ ids: Array.from({ length: 51 }, (_, i) => `id${i}`) }, "TOO_MANY"],
+]) {
+  const bad = fakeRes();
+  await routes.get(PREFIX + "/restore-archived").handler(fakeReq("POST", JSON.stringify(body)), bad);
+  assert.equal(bad.json.data.ok, false);
+  assert.equal(bad.json.data.code, code);
+}
+
+// 真库：archived 列表 / 批量恢复 / panel_audit / 睡眠 jobs
+const db = new DatabaseSync(":memory:");
+db.exec(`
+  CREATE TABLE memory (id TEXT PRIMARY KEY, status TEXT, value TEXT, subject TEXT, predicate TEXT, created_at TEXT, deleted_at TEXT);
+  CREATE TABLE meta (k TEXT PRIMARY KEY, v TEXT);
+  CREATE TABLE jobs (id TEXT PRIMARY KEY, kind TEXT, key TEXT, status TEXT, attempts INTEGER, updated_at INTEGER, last_error TEXT);
+`);
+db.prepare("INSERT INTO memory VALUES (?,?,?,?,?,?,?)").run("m_arch1", "archived", "归档一", "user", "prefers", "2026-12-01", null);
+db.prepare("INSERT INTO memory VALUES (?,?,?,?,?,?,?)").run("m_arch2", "archived", "归档二", "dsh", "uses", "2026-12-02", null);
+db.prepare("INSERT INTO memory VALUES (?,?,?,?,?,?,?)").run("m_active", "active", "活跃", "user", "likes", "2026-12-03", null);
+const store2 = { db };
+const archList = __internal.archivedOf(store2, { limit: 50 });
+assert.equal(archList.ok, true);
+assert.equal(archList.total, 2, "archived 总数应为 2");
+const rr = __internal.restoreArchivedOf(store2, ["m_arch1"]);
+assert.equal(rr.ok, true);
+assert.equal(rr.restored, 1);
+assert.equal(db.prepare("SELECT status FROM memory WHERE id='m_arch1'").get().status, "active");
+const auditRow = db.prepare("SELECT action, via FROM panel_audit ORDER BY id DESC LIMIT 1").get();
+assert.equal(auditRow.action, "restore-archived");
+assert.equal(auditRow.via, "panel", "恢复必须写 panel_audit via='panel'");
+assert.equal(__internal.archivedOf(store2, {}).total, 1);
+
+db.prepare("INSERT INTO meta VALUES ('sleep:last_ok','1765000000000')").run();
+for (let i = 0; i < 11; i += 1) {
+  db.prepare("INSERT INTO jobs VALUES (?,?,?,?,?,?,?)").run(`sleep:j${i}`, "sleep", `2026-12-0${(i % 9) + 1}:job${i}`, "ok", 1, 1765000000000 + i, null);
+}
+db.prepare("INSERT INTO jobs VALUES (?,?,?,?,?,?,?)").run("other:1", "other", "k", "ok", 1, 1765000000000, null);
+const sl = __internal.sleepOf(store2, { sleep: { catchUpHours: 20 } });
+assert.equal(sl.ok, true);
+assert.equal(sl.lastOk, 1765000000000);
+assert.equal(sl.catchUpHours, 20);
+assert.equal(sl.jobs.length, 10, "睡眠作业只取最近 10 条");
+db.close();
+
+console.log(`PASS routes smoke: ${routes.size} routes on ${PREFIX}, ${PREFIX}/ui 吐 HTML, 405 / 坏 JSON 500 / 缺 store 兜底 / 跨站 403 / 跨站 token / 面板 Key 可写且回传掩码 / units·sleep·archived·restore 新路由`);

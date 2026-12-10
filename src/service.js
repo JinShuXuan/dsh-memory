@@ -80,6 +80,13 @@ const CONFIG_SCHEMA = [
   { group: "高级", key: "promote.enabled", type: "bool", label: "原子转场景", desc: "满足条数就归并成 scenario 层，当前实现基本空转，可关" },
   { group: "高级", key: "promote.minAtoms", type: "number", label: "转场景最少条数", desc: "同主题至少多少条原子事实才归并" },
   { group: "高级", key: "ui.lang", type: "select", options: ["auto", "zh-CN", "en"], label: "界面语言", desc: "auto 跟宿主语言" },
+  // 2026-12-09（面板接线）：本轮新能力的五个开关。值在 config.js DEFAULTS 里已存在；
+  // schema 只是让它们在设置页出现并可保存（setConfig 只收本表里的键）。
+  { group: "新能力（12-09）", key: "units.enabled", type: "bool", label: "场景/线模型", desc: "按 units 索引判定场景并注入线状态；关掉后判为 general，等价未接补丁" },
+  { group: "新能力（12-09）", key: "scene.enabled", type: "bool", label: "场景注入", desc: "按场景预算注入 kinds/extra；关掉后不套场景模板" },
+  { group: "新能力（12-09）", key: "inject.enabled", type: "bool", label: "注入总预算", desc: "常驻卡 + 命中块合计 ≤ maxChars（默认 900）；关掉回 hitsChars/rulesChars 旧口径" },
+  { group: "新能力（12-09）", key: "diversify.enabled", type: "bool", label: "注入去冗余", desc: "同一主语限制条数 + 相似度去重；关掉后按原顺序取满" },
+  { group: "新能力（12-09）", key: "extract.gate", type: "boolStr", label: "写入硬闸", desc: "on：事实过闸才写；off：回旧行为。字符串开关，面板显示为复选框" },
 ];
 
 function getPath(obj, key) {
@@ -303,6 +310,125 @@ function overviewOf(store, root, config) {
     subjects,
     modes,
   };
+}
+
+// ── 2026-12-09（面板接线）：线/睡眠/归档三块只读数据 + 归档批量恢复 ──────────
+// 全部兜底：文件读不到、store 没开、表缺列都转成 {ok:false,reason} 或空表，不让面板整页挂掉。
+function readJsonOrNull(path) {
+  try {
+    return JSON.parse(readFileSync(path, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+const UNITS_SAMPLE_QUERY = "继续学 CSP";
+/** GET /units：场景表 + 线摘要 + 示例判定。读不到目录时返回空表与 reason。 */
+function unitsOf(cfg) {
+  const dir = String(cfg?.units?.indexDir || "D:\\dsh-repo\\units");
+  const table = readJsonOrNull(join(dir, "index.json"));
+  const scenesFile = readJsonOrNull(join(dir, "scenarios.json"));
+  const rawUnits = Array.isArray(table?.units) ? table.units : [];
+  const scenes = scenesFile?.scenes && typeof scenesFile.scenes === "object" ? scenesFile.scenes : {};
+  const missing = [];
+  if (!table) missing.push("index.json");
+  if (!scenesFile) missing.push("scenarios.json");
+  const sample = { query: UNITS_SAMPLE_QUERY, scene: "general", unit: "" };
+  if (table) {
+    const lower = sample.query.toLowerCase();
+    const hit = rawUnits.find((u) =>
+      (Array.isArray(u?.keywords) ? u.keywords : []).some((k) => {
+        const kw = String(k ?? "").toLowerCase();
+        return kw && lower.includes(kw);
+      }),
+    );
+    const enabled = cfg?.units?.enabled !== false;
+    sample.scene = enabled && hit?.kind && scenes[hit.kind] ? hit.kind : "general";
+    sample.unit = enabled && hit ? String(hit.slug ?? "") : "";
+  }
+  return {
+    ok: true,
+    scenes,
+    units: rawUnits.map((u) => ({
+      slug: u?.slug ?? "",
+      kind: u?.kind ?? "",
+      status: u?.status ?? "",
+      current_stage: u?.current_stage ?? "",
+      next_step: u?.next_step ?? "",
+      last_progress_at: u?.last_progress_at ?? "",
+    })),
+    sample,
+    indexDir: dir,
+    reason: missing.length ? `读不到 ${join(dir, missing[0])}` : undefined,
+  };
+}
+
+/** GET /sleep：上次成功时间、补跑阈值、最近 10 条 kind='sleep' 作业。 */
+function sleepOf(store, cfg) {
+  try {
+    const row = store.db.prepare("SELECT v FROM meta WHERE k = ?").get("sleep:last_ok");
+    const raw = row?.v == null ? null : Number(row.v);
+    const jobs = store.db
+      .prepare("SELECT id, key, status, attempts, updated_at, last_error FROM jobs WHERE kind = 'sleep' ORDER BY updated_at DESC LIMIT 10")
+      .all();
+    return {
+      ok: true,
+      lastOk: Number.isFinite(raw) ? raw : null,
+      catchUpHours: Number(cfg?.sleep?.catchUpHours) || 0,
+      jobs: Array.isArray(jobs) ? jobs : [],
+    };
+  } catch (error) {
+    const msg = String(error?.message ?? error);
+    return { ok: false, code: "NO_STORE", reason: msg, message: `读不到睡眠作业：${msg}` };
+  }
+}
+
+/** GET /archived：archived 事实列表 + 总数；limit 默认 50、封顶 50。 */
+function archivedOf(store, opts = {}) {
+  try {
+    const lim = Math.min(Math.max(Number(opts?.limit) || 50, 1), 50);
+    const q = String(opts?.q ?? "").trim();
+    const where = ["status = 'archived'", "deleted_at IS NULL"];
+    const args = [];
+    if (q) {
+      where.push("(value LIKE ? OR subject LIKE ? OR predicate LIKE ?)");
+      args.push(`%${q}%`, `%${q}%`, `%${q}%`);
+    }
+    const clause = `WHERE ${where.join(" AND ")}`;
+    const total = Number(store.db.prepare(`SELECT COUNT(*) AS n FROM memory ${clause}`).get(...args)?.n ?? 0);
+    const rows = store.db
+      .prepare(`SELECT id, value, subject, predicate, created_at FROM memory ${clause} ORDER BY created_at DESC LIMIT ?`)
+      .all(...args, lim);
+    return { ok: true, total, limit: lim, items: Array.isArray(rows) ? rows : [] };
+  } catch (error) {
+    const msg = String(error?.message ?? error);
+    return { ok: false, code: "NO_STORE", reason: msg, message: `读不到归档：${msg}` };
+  }
+}
+
+/** POST /restore-archived：status archived→active，写 panel_audit（via='panel'）。 */
+function restoreArchivedOf(store, ids) {
+  if (!Array.isArray(ids)) return { ok: false, code: "BAD_ARGS", message: "ids 必须是数组" };
+  const list = [...new Set(ids.map((x) => String(x ?? "").trim()).filter(Boolean))];
+  if (list.length > 50) return { ok: false, code: "TOO_MANY", message: "每批最多 50 条" };
+  if (!list.length) return { ok: true, restored: 0, requested: 0 };
+  try {
+    let restored = 0;
+    for (const id of list) {
+      const hitCount = Number(
+        store.db.prepare("SELECT COUNT(*) AS n FROM memory WHERE id = ? AND status = 'archived' AND deleted_at IS NULL").get(id)?.n ?? 0,
+      );
+      if (!hitCount) continue;
+      store.db.prepare("UPDATE memory SET status = 'active' WHERE id = ? AND status = 'archived' AND deleted_at IS NULL").run(id);
+      restored += hitCount;
+    }
+    if (restored > 0) {
+      auditOf(store, "restore-archived", list.slice(0, 10).join(","), { status: "archived", count: list.length }, { status: "active", restored });
+    }
+    return { ok: true, restored, requested: list.length };
+  } catch (error) {
+    return { ok: false, code: "RESTORE_FAILED", message: `恢复失败：${String(error?.message ?? error)}` };
+  }
 }
 
 // ── 2026-12-09（面板可改）────────────────────────────────────────────────────
@@ -760,6 +886,11 @@ export function attachService(ctx, store, api) {
   const service = {
     stats: () => statsOf(store, api.root, api.loadConfig()),
     overview: () => overviewOf(store, api.root, api.loadConfig()),
+    // 2026-12-09（面板接线）：线/睡眠/归档；读不到一律空表 + reason，不抛
+    units: () => unitsOf(api.loadConfig()),
+    sleep: () => sleepOf(store, api.loadConfig()),
+    archived: (q) => archivedOf(store, q),
+    restoreArchived: (ids) => restoreArchivedOf(store, ids),
     // 事实行内编辑：白名单字段，走 store.applyEdit（重算 content_hash + 重建 FTS + 重写 md）
     update: (id, patch) => {
       if (!id) return { ok: false, code: "BAD_ARGS", message: "需要 id" };
@@ -1003,6 +1134,11 @@ export function attachService(ctx, store, api) {
     ["/probe", "POST", (b) => service.probe(b)],
     ["/skill", "POST", (b) => service.skill(b)],
     ["/audit", "GET", () => service.audit()],
+    // 2026-12-09（面板接线）：线索引 / 睡眠作业 / 归档事实与批量恢复
+    ["/units", "GET", () => service.units()],
+    ["/sleep", "GET", () => service.sleep()],
+    ["/archived", "GET", (q) => service.archived(q)],
+    ["/restore-archived", "POST", (b) => service.restoreArchived(b?.ids)],
   ];
 
   /** 读一个 JSON 请求体（1 MiB 上限）。 */
@@ -1029,6 +1165,18 @@ export function attachService(ctx, store, api) {
       });
       req.on("error", rej);
     });
+
+  /** GET 查询参数（/archived?limit=50&q=…）：解析失败返回空对象，不抛。 */
+  const queryOf = (rawUrl) => {
+    try {
+      const out = {};
+      const u = new URL(String(rawUrl || ""), "http://local");
+      for (const [k, v] of u.searchParams) out[k] = v;
+      return out;
+    } catch {
+      return {};
+    }
+  };
 
   /** 写出响应；连接已断时静默。 */
   const send = (res, status, body, type) => {
@@ -1119,7 +1267,8 @@ export function attachService(ctx, store, api) {
               sendJson(res, 405, { ok: false, message: `method not allowed: ${req.method}` });
               return;
             }
-            const body = req.method === "POST" ? await readJsonBody(req) : {};
+            // GET 也带查询参数：/archived?limit=50&q=…（其它 GET 路由忽略入参）
+            const body = req.method === "POST" ? await readJsonBody(req) : queryOf(req.url);
             // 2026-11-19（second batch）：同源校验——浏览器跨站请求带 Origin 时必须与 Host 一致；
             // curl/测试无 Origin 时放行，避免把本地只读工具链一起挡掉。
             const origin = String(req.headers?.origin ?? "");
@@ -1206,4 +1355,4 @@ export function attachService(ctx, store, api) {
   return service;
 }
 
-export const __internal = { pageRows, statsOf, CONFIG_SCHEMA, getPath, setPath, auditOf, ledgerRowsOf, probeOf };
+export const __internal = { pageRows, statsOf, CONFIG_SCHEMA, getPath, setPath, auditOf, ledgerRowsOf, probeOf, unitsOf, sleepOf, archivedOf, restoreArchivedOf };

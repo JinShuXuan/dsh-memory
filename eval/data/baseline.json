@@ -1,0 +1,1430 @@
+{
+  "version": 1,
+  "generatedAt": "2026-12-09T09:48:56.747Z",
+  "inputs": {
+    "db": "eval/snapshot-20261209.db",
+    "dbSha256": "660491749cb1625a8a67fc87808146bdf44bafa554ded68478b7637be73e909f",
+    "goldSha256": "91fe47ae1ab9d78a48d69efffee1021eeeb758de091ae94e088f6e6ae3b7e914",
+    "negativesSha256": "0d15845661b0dbdced31b922a10f5fd1686fc846e2ceb7c4027dd4015765b1b7",
+    "configSha256": "cec6aded959a0f8febc02b1b8aaa863f5fdac0cfd0ffffa85d2298fbc2ae602f",
+    "modelDir": "D:\\dsh-memory\\models\\Xenova\\bge-small-zh-v1.5",
+    "runDir": "D:\\学习资料\\Downloads\\无聊\\dsh-memory\\eval\\.run\\2026-12-09T09-48-55-578Z"
+  },
+  "engine": {
+    "node": "v26.13.0",
+    "fts": true,
+    "vecCount": 2145,
+    "emulation": "index.js:5804-5831"
+  },
+  "limits": {
+    "note": "库内时间范围以 db 为准；sessions 数见 session_ws"
+  },
+  "aggregates": {
+    "p@1": 0.6333,
+    "recall@5": 0.7,
+    "recall@5_inject": 0.6333,
+    "mrr@5": 0.6667,
+    "precision@5": 0.14,
+    "fpr_inject": 0.3,
+    "injectChars_p50": 319,
+    "injectChars_p95": 427,
+    "dupSubjectTop3": 1.77,
+    "latencyMs_p50": 26,
+    "latencyMs_p95": 30,
+    "byTier": {
+      "A": {
+        "n": 20,
+        "p@1": 0.65,
+        "recall@5": 0.75,
+        "mrr": 0.7
+      },
+      "B": {
+        "n": 10,
+        "p@1": 0.6,
+        "recall@5": 0.6,
+        "mrr": 0.6
+      }
+    }
+  },
+  "samples": [
+    {
+      "id": "g01",
+      "tier": "B",
+      "query": "同类功能你会怎么处理？需要都装吗？",
+      "expected_ids": [
+        "m_mwdqv8n83bd4e1"
+      ],
+      "top5": [
+        {
+          "id": "m_mwdqv8n83bd4e1",
+          "rel": 0.5265
+        },
+        {
+          "id": "m_mwqo3gwe0db17a",
+          "rel": 0.3079
+        },
+        {
+          "id": "m_mwahx0ba31a654",
+          "rel": 0.3078
+        },
+        {
+          "id": "m_mweu06k0d30257",
+          "rel": 0.3018
+        },
+        {
+          "id": "m_mwdqv8rt37854d",
+          "rel": 0.2802
+        }
+      ],
+      "rank": 1,
+      "hit@1": 1,
+      "hit@5": 1,
+      "kept_ids": [
+        "m_mwdqv8n83bd4e1",
+        "m_mwqo3gwe0db17a",
+        "m_mwahx0ba31a654"
+      ],
+      "injectChars": 407,
+      "top3Subjects": [
+        "user",
+        "user",
+        "user"
+      ]
+    },
+    {
+      "id": "g02",
+      "tier": "A",
+      "query": "吸收插件时核心能力怎么选？",
+      "expected_ids": [
+        "m_mwdqv8m3b102b6"
+      ],
+      "top5": [
+        {
+          "id": "m_mwdqv8rt37854d",
+          "rel": 0.5628
+        },
+        {
+          "id": "m_mwdqv8m3b102b6",
+          "rel": 0.5544
+        },
+        {
+          "id": "m_mwdqxdc26a61c1",
+          "rel": 0.4139
+        },
+        {
+          "id": "m_mwahx0aqccbe39",
+          "rel": 0.4115
+        },
+        {
+          "id": "m_mwdqxda9d6988f",
+          "rel": 0.3813
+        }
+      ],
+      "rank": 2,
+      "hit@1": 0,
+      "hit@5": 1,
+      "kept_ids": [
+        "m_mwdqv8rt37854d",
+        "m_mwdqv8m3b102b6"
+      ],
+      "injectChars": 325,
+      "top3Subjects": [
+        "user",
+        "user"
+      ]
+    },
+    {
+      "id": "g03",
+      "tier": "A",
+      "query": "提升记忆质量该先改哪一端？",
+      "expected_ids": [
+        "m_mwbygderf182a3"
+      ],
+      "top5": [
+        {
+          "id": "m_mwbygderf182a3",
+          "rel": 0.7626
+        },
+        {
+          "id": "m_mw9hxfp82584a7",
+          "rel": 0.3609
+        },
+        {
+          "id": "m_mwbz7ib1d809de",
+          "rel": 0.3222
+        },
+        {
+          "id": "m_mwahx0a6a1a267",
+          "rel": 0.3197
+        },
+        {
+          "id": "m_mw9hrtkmdeddb7",
+          "rel": 0.3171
+        }
+      ],
+      "rank": 1,
+      "hit@1": 1,
+      "hit@5": 1,
+      "kept_ids": [
+        "m_mwbygderf182a3",
+        "m_mw9hxfp82584a7",
+        "m_mw3jksqs175887"
+      ],
+      "injectChars": 367,
+      "top3Subjects": [
+        "user",
+        "user",
+        "dsh"
+      ]
+    },
+    {
+      "id": "g04",
+      "tier": "B",
+      "query": "发布和提交你习惯一次做完还是分批？",
+      "expected_ids": [
+        "m_mwbygddnc364c4"
+      ],
+      "top5": [
+        {
+          "id": "m_mwbygddnc364c4",
+          "rel": 0.6484
+        },
+        {
+          "id": "m_mw3s1d5dbc5b7c",
+          "rel": 0.3167
+        },
+        {
+          "id": "m_mwdeb2564afd00",
+          "rel": 0.2536
+        },
+        {
+          "id": "m_mxfpz8gid257a7",
+          "rel": 0.2394
+        },
+        {
+          "id": "m_mwccq88b383574",
+          "rel": 0.2369
+        }
+      ],
+      "rank": 1,
+      "hit@1": 1,
+      "hit@5": 1,
+      "kept_ids": [
+        "m_mwbygddnc364c4",
+        "m_mw3s1d5dbc5b7c"
+      ],
+      "injectChars": 301,
+      "top3Subjects": [
+        "user",
+        "user"
+      ]
+    },
+    {
+      "id": "g05",
+      "tier": "A",
+      "query": "记忆功能要强还是省 token 怎么取舍？",
+      "expected_ids": [
+        "m_mwahx0ba31a654"
+      ],
+      "top5": [
+        {
+          "id": "m_mwahx0ba31a654",
+          "rel": 0.8025
+        },
+        {
+          "id": "m_mw6alndj2f8207",
+          "rel": 0.5282
+        },
+        {
+          "id": "m_mw9h38vsf13479",
+          "rel": 0.4458
+        },
+        {
+          "id": "m_mw9ka7uv5606ab",
+          "rel": 0.4324
+        },
+        {
+          "id": "m_mwa0spgpa3e6cc",
+          "rel": 0.3909
+        }
+      ],
+      "rank": 1,
+      "hit@1": 1,
+      "hit@5": 1,
+      "kept_ids": [
+        "m_mwahx0ba31a654",
+        "m_mw6alndj2f8207",
+        "m_mw3jksqs175887",
+        "m_mwqoewic749fd6"
+      ],
+      "injectChars": 365,
+      "top3Subjects": [
+        "user",
+        "user",
+        "dsh"
+      ]
+    },
+    {
+      "id": "g06",
+      "tier": "A",
+      "query": "开工前希望我先问你什么？",
+      "expected_ids": [
+        "m_mwa47t1df6209d"
+      ],
+      "top5": [
+        {
+          "id": "m_mwa47t1df6209d",
+          "rel": 0.2489
+        },
+        {
+          "id": "m_mw9h38w89424b1",
+          "rel": 0.2304
+        },
+        {
+          "id": "m_mwccq88b383574",
+          "rel": 0.1881
+        },
+        {
+          "id": "m_mwdpe7j895300f",
+          "rel": 0.1861
+        },
+        {
+          "id": "m_mwc98whe63be17",
+          "rel": 0.1641
+        }
+      ],
+      "rank": 1,
+      "hit@1": 1,
+      "hit@5": 1,
+      "kept_ids": [],
+      "injectChars": 0,
+      "top3Subjects": []
+    },
+    {
+      "id": "g07",
+      "tier": "A",
+      "query": "重要的长文怎么保存？",
+      "expected_ids": [
+        "m_mwa0v37edfef61"
+      ],
+      "top5": [
+        {
+          "id": "m_mwa0v37edfef61",
+          "rel": 0.4593
+        },
+        {
+          "id": "m_mwankljwe6bd73",
+          "rel": 0.2072
+        },
+        {
+          "id": "m_mwanklj167cc09",
+          "rel": 0.1511
+        },
+        {
+          "id": "m_mw7y52vmade5cb",
+          "rel": 0.1414
+        },
+        {
+          "id": "m_mwqo3guwf3de61",
+          "rel": 0.1307
+        }
+      ],
+      "rank": 1,
+      "hit@1": 1,
+      "hit@5": 1,
+      "kept_ids": [
+        "m_mwa0v37edfef61"
+      ],
+      "injectChars": 243,
+      "top3Subjects": [
+        "user"
+      ]
+    },
+    {
+      "id": "g08",
+      "tier": "A",
+      "query": "写正式文档你偏好什么文风？",
+      "expected_ids": [
+        "m_mw9h38vz63a05e"
+      ],
+      "top5": [
+        {
+          "id": "m_mw7xuppbff10c5",
+          "rel": 0.2467
+        },
+        {
+          "id": "m_mw9h38vz63a05e",
+          "rel": 0.2402
+        },
+        {
+          "id": "m_mwqo3guwf3de61",
+          "rel": 0.2252
+        },
+        {
+          "id": "m_mwa5xtiufdecb2",
+          "rel": 0.2222
+        },
+        {
+          "id": "m_mw9ka7vb384caa",
+          "rel": 0.2191
+        }
+      ],
+      "rank": 2,
+      "hit@1": 0,
+      "hit@5": 1,
+      "kept_ids": [],
+      "injectChars": 0,
+      "top3Subjects": []
+    },
+    {
+      "id": "g09",
+      "tier": "B",
+      "query": "第三方插件的功能最终要吸收到哪？",
+      "expected_ids": [
+        "m_mwdqxd8n7553dc"
+      ],
+      "top5": [
+        {
+          "id": "m_mwdqxd764a3721",
+          "rel": 0.677
+        },
+        {
+          "id": "m_mwdqxda9d6988f",
+          "rel": 0.4183
+        },
+        {
+          "id": "m_mwahx0aqccbe39",
+          "rel": 0.4123
+        },
+        {
+          "id": "m_mw9jandu44cca8",
+          "rel": 0.38
+        },
+        {
+          "id": "m_mwdqv8rt37854d",
+          "rel": 0.3772
+        }
+      ],
+      "rank": -1,
+      "hit@1": 0,
+      "hit@5": 0,
+      "kept_ids": [
+        "m_mwdqxd764a3721",
+        "m_mwdqxda9d6988f",
+        "m_mwahx0aqccbe39",
+        "m_mwqo3guwf3de61"
+      ],
+      "injectChars": 369,
+      "top3Subjects": [
+        "user",
+        "user",
+        "user"
+      ]
+    },
+    {
+      "id": "g10",
+      "tier": "A",
+      "query": "记忆插件要怎么发布出去？",
+      "expected_ids": [
+        "m_mwbvpoes506a23"
+      ],
+      "top5": [
+        {
+          "id": "m_mwahx0a6a1a267",
+          "rel": 0.4189
+        },
+        {
+          "id": "m_mwa2qahz1f866a",
+          "rel": 0.3717
+        },
+        {
+          "id": "m_mwa63ztde125ab",
+          "rel": 0.3535
+        },
+        {
+          "id": "m_mwai5o63afc264",
+          "rel": 0.351
+        },
+        {
+          "id": "m_mwbyn4pi3de9ee",
+          "rel": 0.3318
+        }
+      ],
+      "rank": -1,
+      "hit@1": 0,
+      "hit@5": 0,
+      "kept_ids": [
+        "m_mwahx0a6a1a267",
+        "m_mwa2qahz1f866a"
+      ],
+      "injectChars": 310,
+      "top3Subjects": [
+        "user",
+        "user"
+      ]
+    },
+    {
+      "id": "g11",
+      "tier": "A",
+      "query": "你在自研什么记忆插件？做到哪一步了？",
+      "expected_ids": [
+        "m_mwai5o63afc264"
+      ],
+      "top5": [
+        {
+          "id": "m_mwai5o63afc264",
+          "rel": 0.5609
+        },
+        {
+          "id": "m_mwa2qahz1f866a",
+          "rel": 0.4468
+        },
+        {
+          "id": "m_mwahx09f038242",
+          "rel": 0.4317
+        },
+        {
+          "id": "m_mwbvpoes506a23",
+          "rel": 0.4114
+        },
+        {
+          "id": "m_mwai5o6uf9fa0b",
+          "rel": 0.3954
+        }
+      ],
+      "rank": 1,
+      "hit@1": 1,
+      "hit@5": 1,
+      "kept_ids": [
+        "m_mwai5o63afc264",
+        "m_mwa2qahz1f866a",
+        "m_mw3jksqs175887",
+        "m_mw3l2one8eeaa3"
+      ],
+      "injectChars": 385,
+      "top3Subjects": [
+        "user",
+        "user",
+        "dsh"
+      ]
+    },
+    {
+      "id": "g12",
+      "tier": "A",
+      "query": "下载的那些记忆插件精华要怎么处理？",
+      "expected_ids": [
+        "m_mwahx09f038242"
+      ],
+      "top5": [
+        {
+          "id": "m_mwa2qahz1f866a",
+          "rel": 0.505
+        },
+        {
+          "id": "m_mwai5o63afc264",
+          "rel": 0.4772
+        },
+        {
+          "id": "m_mwahx0a6a1a267",
+          "rel": 0.4732
+        },
+        {
+          "id": "m_mw9hewol15e3be",
+          "rel": 0.409
+        },
+        {
+          "id": "m_mwdqxd764a3721",
+          "rel": 0.4051
+        }
+      ],
+      "rank": -1,
+      "hit@1": 0,
+      "hit@5": 0,
+      "kept_ids": [
+        "m_mwa2qahz1f866a",
+        "m_mwai5o63afc264",
+        "m_mwdqxd764a3721",
+        "m_mw3l2one8eeaa3",
+        "m_mw3jksqs175887",
+        "m_mxfpz9sx5c6a71"
+      ],
+      "injectChars": 434,
+      "top3Subjects": [
+        "user",
+        "user",
+        "user"
+      ]
+    },
+    {
+      "id": "g13",
+      "tier": "A",
+      "query": "那个插件准备开源吗？要怎么改造？",
+      "expected_ids": [
+        "m_mwa63ztde125ab"
+      ],
+      "top5": [
+        {
+          "id": "m_mwa63ztde125ab",
+          "rel": 0.4585
+        },
+        {
+          "id": "m_mwahx0aqccbe39",
+          "rel": 0.3633
+        },
+        {
+          "id": "m_mwdobu834bb50b",
+          "rel": 0.3605
+        },
+        {
+          "id": "m_mwdeb26adbd894",
+          "rel": 0.3593
+        },
+        {
+          "id": "m_mwdtzo8sed3e8f",
+          "rel": 0.3412
+        }
+      ],
+      "rank": 1,
+      "hit@1": 1,
+      "hit@5": 1,
+      "kept_ids": [
+        "m_mwa63ztde125ab",
+        "m_mwahx0aqccbe39"
+      ],
+      "injectChars": 311,
+      "top3Subjects": [
+        "user",
+        "user"
+      ]
+    },
+    {
+      "id": "g14",
+      "tier": "A",
+      "query": "那几个记忆插件准备怎么吸收？",
+      "expected_ids": [
+        "m_mwai5o6uf9fa0b"
+      ],
+      "top5": [
+        {
+          "id": "m_mwa2qahz1f866a",
+          "rel": 0.4557
+        },
+        {
+          "id": "m_mwahx0aqccbe39",
+          "rel": 0.4254
+        },
+        {
+          "id": "m_mwdqxda9d6988f",
+          "rel": 0.4238
+        },
+        {
+          "id": "m_mwdqv8rt37854d",
+          "rel": 0.394
+        },
+        {
+          "id": "m_mwahx0a6a1a267",
+          "rel": 0.3726
+        }
+      ],
+      "rank": -1,
+      "hit@1": 0,
+      "hit@5": 0,
+      "kept_ids": [
+        "m_mwa2qahz1f866a",
+        "m_mwahx0aqccbe39",
+        "m_mwdqxd764a3721"
+      ],
+      "injectChars": 355,
+      "top3Subjects": [
+        "user",
+        "user",
+        "user"
+      ]
+    },
+    {
+      "id": "g15",
+      "tier": "B",
+      "query": "团队角色怎么划分？",
+      "expected_ids": [
+        "m_mwd3ha32c842d1"
+      ],
+      "top5": [
+        {
+          "id": "m_mwal1yf59c7df0",
+          "rel": 0.2163
+        },
+        {
+          "id": "m_mwdqv8m3b102b6",
+          "rel": 0.2049
+        },
+        {
+          "id": "m_mwc908qpf822f9",
+          "rel": 0.1739
+        },
+        {
+          "id": "m_mwallwpq63cc43",
+          "rel": 0.1582
+        },
+        {
+          "id": "m_mweu06k0d30257",
+          "rel": 0.1562
+        }
+      ],
+      "rank": -1,
+      "hit@1": 0,
+      "hit@5": 0,
+      "kept_ids": [],
+      "injectChars": 0,
+      "top3Subjects": []
+    },
+    {
+      "id": "g16",
+      "tier": "A",
+      "query": "非官方插件你打算怎么整合？",
+      "expected_ids": [
+        "m_mwc98wgo863339"
+      ],
+      "top5": [
+        {
+          "id": "m_mwc98wgo863339",
+          "rel": 0.419
+        },
+        {
+          "id": "m_mwd0uvfl849673",
+          "rel": 0.3989
+        },
+        {
+          "id": "m_mwc8ckmibdd849",
+          "rel": 0.3974
+        },
+        {
+          "id": "m_mwdqxd764a3721",
+          "rel": 0.3926
+        },
+        {
+          "id": "m_mwdpe7ik683468",
+          "rel": 0.3879
+        }
+      ],
+      "rank": 1,
+      "hit@1": 1,
+      "hit@5": 1,
+      "kept_ids": [
+        "m_mwc98wgo863339",
+        "m_mwd0uvfl849673",
+        "m_mwdqxd764a3721"
+      ],
+      "injectChars": 361,
+      "top3Subjects": [
+        "user",
+        "user",
+        "user"
+      ]
+    },
+    {
+      "id": "g17",
+      "tier": "B",
+      "query": "插件吸收是不是要全量照搬？",
+      "expected_ids": [
+        "m_mwdqv8rt37854d"
+      ],
+      "top5": [
+        {
+          "id": "m_mwdqv8rt37854d",
+          "rel": 0.5424
+        },
+        {
+          "id": "m_mwahx0aqccbe39",
+          "rel": 0.4782
+        },
+        {
+          "id": "m_mwdqxda9d6988f",
+          "rel": 0.3968
+        },
+        {
+          "id": "m_mwdpco65845d9a",
+          "rel": 0.3094
+        },
+        {
+          "id": "m_mwahx08v13e37f",
+          "rel": 0.2889
+        }
+      ],
+      "rank": 1,
+      "hit@1": 1,
+      "hit@5": 1,
+      "kept_ids": [
+        "m_mwdqv8rt37854d",
+        "m_mwahx0aqccbe39"
+      ],
+      "injectChars": 334,
+      "top3Subjects": [
+        "user",
+        "user"
+      ]
+    },
+    {
+      "id": "g18",
+      "tier": "B",
+      "query": "plan 和脚本这类产出应该放哪里？",
+      "expected_ids": [
+        "m_mwdqnhb80ec0a2"
+      ],
+      "top5": [
+        {
+          "id": "m_mwdqnhb80ec0a2",
+          "rel": 0.6993
+        },
+        {
+          "id": "m_mwgkijmt8f9497",
+          "rel": 0.4201
+        },
+        {
+          "id": "m_mwbtxh4w8c298f",
+          "rel": 0.3984
+        },
+        {
+          "id": "m_mweqq4x8ad552d",
+          "rel": 0.396
+        },
+        {
+          "id": "m_mwdqv8qcc80c62",
+          "rel": 0.3446
+        }
+      ],
+      "rank": 1,
+      "hit@1": 1,
+      "hit@5": 1,
+      "kept_ids": [
+        "m_mwdqnhb80ec0a2",
+        "m_mwgkijmt8f9497",
+        "m_mweqq4x8ad552d"
+      ],
+      "injectChars": 324,
+      "top3Subjects": [
+        "user",
+        "user",
+        "user"
+      ]
+    },
+    {
+      "id": "g19",
+      "tier": "A",
+      "query": "一个会话想跑很久，光靠记忆够吗？",
+      "expected_ids": [
+        "m_mwankljwe6bd73"
+      ],
+      "top5": [
+        {
+          "id": "m_mwankljwe6bd73",
+          "rel": 0.5802
+        },
+        {
+          "id": "m_mw9hrtkmdeddb7",
+          "rel": 0.3773
+        },
+        {
+          "id": "m_mwanklj167cc09",
+          "rel": 0.3654
+        },
+        {
+          "id": "m_mwa2qahz1f866a",
+          "rel": 0.2893
+        },
+        {
+          "id": "m_mwa0spgpa3e6cc",
+          "rel": 0.2672
+        }
+      ],
+      "rank": 1,
+      "hit@1": 1,
+      "hit@5": 1,
+      "kept_ids": [
+        "m_mwankljwe6bd73",
+        "m_mw9hrtkmdeddb7"
+      ],
+      "injectChars": 287,
+      "top3Subjects": [
+        "user",
+        "user"
+      ]
+    },
+    {
+      "id": "g20",
+      "tier": "B",
+      "query": "改路径这类操作有什么不能做？",
+      "expected_ids": [
+        "m_mwaiivqxab7da0"
+      ],
+      "top5": [
+        {
+          "id": "m_mwa2jqx3acef24",
+          "rel": 0.2863
+        },
+        {
+          "id": "m_mwbybzyidfaa4f",
+          "rel": 0.275
+        },
+        {
+          "id": "m_mwfswiki734cc0",
+          "rel": 0.2674
+        },
+        {
+          "id": "m_mwahx0aqccbe39",
+          "rel": 0.2615
+        },
+        {
+          "id": "m_mwa1udx05a8bf9",
+          "rel": 0.2602
+        }
+      ],
+      "rank": 20,
+      "hit@1": 0,
+      "hit@5": 0,
+      "kept_ids": [
+        "m_mwa2jqx3acef24"
+      ],
+      "injectChars": 279,
+      "top3Subjects": [
+        "user"
+      ]
+    },
+    {
+      "id": "g21",
+      "tier": "A",
+      "query": "跨对话上下文要靠记忆库还是交接文件？",
+      "expected_ids": [
+        "m_mwa0spex3ee16c"
+      ],
+      "top5": [
+        {
+          "id": "m_mwa0spex3ee16c",
+          "rel": 0.8242
+        },
+        {
+          "id": "m_mwa1f0r841e2ff",
+          "rel": 0.7073
+        },
+        {
+          "id": "m_mwaniw6k3e55de",
+          "rel": 0.418
+        },
+        {
+          "id": "m_mwankljwe6bd73",
+          "rel": 0.4149
+        },
+        {
+          "id": "m_mw3jksqs175887",
+          "rel": 0.3941
+        }
+      ],
+      "rank": 1,
+      "hit@1": 1,
+      "hit@5": 1,
+      "kept_ids": [
+        "m_mwa0spex3ee16c",
+        "m_mwa1f0r841e2ff",
+        "m_mw3jksqs175887",
+        "m_mxfpz9sx5c6a71",
+        "m_mwqo3guwf3de61",
+        "m_mxfpz8gid257a7"
+      ],
+      "injectChars": 427,
+      "top3Subjects": [
+        "user",
+        "user",
+        "dsh"
+      ]
+    },
+    {
+      "id": "g22",
+      "tier": "B",
+      "query": "改配置之前你会怎么要求我？",
+      "expected_ids": [
+        "m_mwam1lnsf89472"
+      ],
+      "top5": [
+        {
+          "id": "m_mwam1lnsf89472",
+          "rel": 0.3638
+        },
+        {
+          "id": "m_mw3s1d5dbc5b7c",
+          "rel": 0.2703
+        },
+        {
+          "id": "m_mwbymycdb7ef6c",
+          "rel": 0.2333
+        },
+        {
+          "id": "m_mwdtzo8sed3e8f",
+          "rel": 0.2193
+        },
+        {
+          "id": "m_mwjkofqx88a858",
+          "rel": 0.219
+        }
+      ],
+      "rank": 1,
+      "hit@1": 1,
+      "hit@5": 1,
+      "kept_ids": [
+        "m_mwam1lnsf89472"
+      ],
+      "injectChars": 221,
+      "top3Subjects": [
+        "user"
+      ]
+    },
+    {
+      "id": "g23",
+      "tier": "B",
+      "query": "计划模式功能没问题吧？",
+      "expected_ids": [
+        "m_mwd3ha0ba779c6"
+      ],
+      "top5": [
+        {
+          "id": "m_mwd3ha0ba779c6",
+          "rel": 0.5105
+        },
+        {
+          "id": "m_mwdq9kcs299318",
+          "rel": 0.4838
+        },
+        {
+          "id": "m_mwdeb22eb0c0f4",
+          "rel": 0.4797
+        },
+        {
+          "id": "m_mwdn8lp6e82c5d",
+          "rel": 0.4166
+        },
+        {
+          "id": "m_mwd3ha12b82c76",
+          "rel": 0.3922
+        }
+      ],
+      "rank": 1,
+      "hit@1": 1,
+      "hit@5": 1,
+      "kept_ids": [
+        "m_mwd3ha0ba779c6",
+        "m_mwdq9kcs299318"
+      ],
+      "injectChars": 327,
+      "top3Subjects": [
+        "user",
+        "assistant"
+      ]
+    },
+    {
+      "id": "g24",
+      "tier": "A",
+      "query": "上下文预算那个插件的命令面板里能看到什么？",
+      "expected_ids": [
+        "m_mwaohqh62730c9"
+      ],
+      "top5": [
+        {
+          "id": "m_mwaohqh62730c9",
+          "rel": 0.5801
+        },
+        {
+          "id": "m_mw3l2one8eeaa3",
+          "rel": 0.3667
+        },
+        {
+          "id": "m_mwdobu834bb50b",
+          "rel": 0.3218
+        },
+        {
+          "id": "m_mwaohqg8571c18",
+          "rel": 0.3158
+        },
+        {
+          "id": "m_mwc98wfa2bcf0f",
+          "rel": 0.3144
+        }
+      ],
+      "rank": 1,
+      "hit@1": 1,
+      "hit@5": 1,
+      "kept_ids": [
+        "m_mwaohqh62730c9",
+        "m_mw3l2one8eeaa3",
+        "m_mwdobu834bb50b",
+        "m_mwn6wt86f8120d"
+      ],
+      "injectChars": 374,
+      "top3Subjects": [
+        "user",
+        "dsh",
+        "user"
+      ]
+    },
+    {
+      "id": "g25",
+      "tier": "A",
+      "query": "dsh 的市场插件叫什么名字？",
+      "expected_ids": [
+        "m_mw9h38wk388d1f"
+      ],
+      "top5": [
+        {
+          "id": "m_mw3l2one8eeaa3",
+          "rel": 0.3966
+        },
+        {
+          "id": "m_mw3jksqs175887",
+          "rel": 0.3431
+        },
+        {
+          "id": "m_mwd45b64317b0f",
+          "rel": 0.3406
+        },
+        {
+          "id": "m_mwd0uvew4a63e1",
+          "rel": 0.3109
+        },
+        {
+          "id": "m_mwai5o63afc264",
+          "rel": 0.3091
+        }
+      ],
+      "rank": 16,
+      "hit@1": 0,
+      "hit@5": 0,
+      "kept_ids": [
+        "m_mw3l2one8eeaa3",
+        "m_mw3jksqs175887",
+        "m_mwd45b64317b0f",
+        "m_mwd0uvew4a63e1",
+        "m_mwc49uq0deaa52"
+      ],
+      "injectChars": 407,
+      "top3Subjects": [
+        "dsh",
+        "dsh",
+        "user"
+      ]
+    },
+    {
+      "id": "g26",
+      "tier": "A",
+      "query": "DSH 桌面环境靠什么文件配置？",
+      "expected_ids": [
+        "m_mw9h38wi6c3102"
+      ],
+      "top5": [
+        {
+          "id": "m_mw9h38wi6c3102",
+          "rel": 0.3736
+        },
+        {
+          "id": "m_mw9h38wb8eeedb",
+          "rel": 0.316
+        },
+        {
+          "id": "m_mw3l2one8eeaa3",
+          "rel": 0.3138
+        },
+        {
+          "id": "m_mwbyn4pi3de9ee",
+          "rel": 0.2888
+        },
+        {
+          "id": "m_mwboxemmf237dc",
+          "rel": 0.2849
+        }
+      ],
+      "rank": 1,
+      "hit@1": 1,
+      "hit@5": 1,
+      "kept_ids": [
+        "m_mw9h38wi6c3102",
+        "m_mw9h38wb8eeedb",
+        "m_mw3l2one8eeaa3"
+      ],
+      "injectChars": 319,
+      "top3Subjects": [
+        "user",
+        "user",
+        "dsh"
+      ]
+    },
+    {
+      "id": "g27",
+      "tier": "A",
+      "query": "写 plan 时怎么保证执行层不走错？",
+      "expected_ids": [
+        "m_mwdqv8qcc80c62"
+      ],
+      "top5": [
+        {
+          "id": "m_mwdqv8qcc80c62",
+          "rel": 0.8551
+        },
+        {
+          "id": "m_mwdqv8ojb6cf9a",
+          "rel": 0.4885
+        },
+        {
+          "id": "m_mwdqv8rt37854d",
+          "rel": 0.3236
+        },
+        {
+          "id": "m_mwboxels689830",
+          "rel": 0.3124
+        },
+        {
+          "id": "m_mwdqnhb80ec0a2",
+          "rel": 0.3036
+        }
+      ],
+      "rank": 1,
+      "hit@1": 1,
+      "hit@5": 1,
+      "kept_ids": [
+        "m_mwdqv8qcc80c62",
+        "m_mwdqv8ojb6cf9a"
+      ],
+      "injectChars": 293,
+      "top3Subjects": [
+        "user",
+        "user"
+      ]
+    },
+    {
+      "id": "g28",
+      "tier": "B",
+      "query": "动手前你希望我先做什么？",
+      "expected_ids": [
+        "m_mwbtxh68fd1d21"
+      ],
+      "top5": [
+        {
+          "id": "m_mwc98whe63be17",
+          "rel": 0.252
+        },
+        {
+          "id": "m_mw3s1d5dbc5b7c",
+          "rel": 0.2386
+        },
+        {
+          "id": "m_mwdeb2564afd00",
+          "rel": 0.2351
+        },
+        {
+          "id": "m_mw9h38w89424b1",
+          "rel": 0.2024
+        },
+        {
+          "id": "m_mwdpe7j895300f",
+          "rel": 0.1779
+        }
+      ],
+      "rank": -1,
+      "hit@1": 0,
+      "hit@5": 0,
+      "kept_ids": [],
+      "injectChars": 0,
+      "top3Subjects": []
+    },
+    {
+      "id": "g29",
+      "tier": "A",
+      "query": "产出汇报要分哪几类？",
+      "expected_ids": [
+        "m_mwai5o7g8ecb25"
+      ],
+      "top5": [
+        {
+          "id": "m_mwa47t164ace50",
+          "rel": 0.4675
+        },
+        {
+          "id": "m_mwgkijmt8f9497",
+          "rel": 0.3138
+        },
+        {
+          "id": "m_mweqq4x8ad552d",
+          "rel": 0.2742
+        },
+        {
+          "id": "m_mwdqnhb80ec0a2",
+          "rel": 0.2638
+        },
+        {
+          "id": "m_mw7xuppp7b8a58",
+          "rel": 0.2504
+        }
+      ],
+      "rank": 41,
+      "hit@1": 0,
+      "hit@5": 0,
+      "kept_ids": [
+        "m_mwa47t164ace50",
+        "m_mwgkijmt8f9497"
+      ],
+      "injectChars": 316,
+      "top3Subjects": [
+        "user",
+        "user"
+      ]
+    },
+    {
+      "id": "g30",
+      "tier": "A",
+      "query": "汇报里要包含哪些参数？",
+      "expected_ids": [
+        "m_mwa47t164ace50"
+      ],
+      "top5": [
+        {
+          "id": "m_mwa47t164ace50",
+          "rel": 0.7836
+        },
+        {
+          "id": "m_mwqog4j3d37c3b",
+          "rel": 0.1711
+        },
+        {
+          "id": "m_mwqoewic749fd6",
+          "rel": 0.1624
+        },
+        {
+          "id": "m_mwahx0aqccbe39",
+          "rel": 0.1508
+        },
+        {
+          "id": "m_mx6b31b3575fb3",
+          "rel": 0.1355
+        }
+      ],
+      "rank": 1,
+      "hit@1": 1,
+      "hit@5": 1,
+      "kept_ids": [
+        "m_mwa47t164ace50"
+      ],
+      "injectChars": 214,
+      "top3Subjects": [
+        "user"
+      ]
+    }
+  ],
+  "negatives": [
+    {
+      "id": "n01",
+      "kind": "out_of_corpus",
+      "query": "怎么给 nginx 配反向代理和 gzip？",
+      "raw": 12,
+      "maxRel": 0.261,
+      "kept": 0,
+      "injectChars": 0,
+      "falseHit": 0
+    },
+    {
+      "id": "n02",
+      "kind": "out_of_corpus",
+      "query": "Rust 的 tokio 里 select! 和 join! 有什么区别？",
+      "raw": 12,
+      "maxRel": 0.3324,
+      "kept": 2,
+      "injectChars": 306,
+      "falseHit": 1
+    },
+    {
+      "id": "n03",
+      "kind": "out_of_corpus",
+      "query": "Kafka 消费者组 rebalance 卡住怎么排查？",
+      "raw": 12,
+      "maxRel": 0.3134,
+      "kept": 1,
+      "injectChars": 224,
+      "falseHit": 1
+    },
+    {
+      "id": "n04",
+      "kind": "out_of_corpus",
+      "query": "Docker 镜像怎么瘦身到 100MB 以下？",
+      "raw": 12,
+      "maxRel": 0.2535,
+      "kept": 0,
+      "injectChars": 0,
+      "falseHit": 0
+    },
+    {
+      "id": "n05",
+      "kind": "near_miss",
+      "query": "我的 MacBook 序列号是多少？",
+      "raw": 12,
+      "maxRel": 0.2582,
+      "kept": 0,
+      "injectChars": 0,
+      "falseHit": 0
+    },
+    {
+      "id": "n06",
+      "kind": "near_miss",
+      "query": "iPhone 电池健康度掉到多少要换？",
+      "raw": 12,
+      "maxRel": 0.203,
+      "kept": 0,
+      "injectChars": 0,
+      "falseHit": 0
+    },
+    {
+      "id": "n07",
+      "kind": "near_miss",
+      "query": "我家路由器的管理密码是什么？",
+      "raw": 12,
+      "maxRel": 0.1362,
+      "kept": 0,
+      "injectChars": 0,
+      "falseHit": 0
+    },
+    {
+      "id": "n08",
+      "kind": "near_miss",
+      "query": "Linux 服务器 SSH 端口改成多少了？",
+      "raw": 12,
+      "maxRel": 0.3024,
+      "kept": 3,
+      "injectChars": 370,
+      "falseHit": 1
+    },
+    {
+      "id": "n09",
+      "kind": "chitchat",
+      "query": "早",
+      "raw": 12,
+      "maxRel": 0.2349,
+      "kept": 0,
+      "injectChars": 0,
+      "falseHit": 0
+    },
+    {
+      "id": "n10",
+      "kind": "chitchat",
+      "query": "继续",
+      "raw": 12,
+      "maxRel": 0.266,
+      "kept": 0,
+      "injectChars": 0,
+      "falseHit": 0
+    }
+  ],
+  "snapshot": {
+    "path": "eval/snapshot-20261209.db",
+    "bytes": 29405184,
+    "sha256": "660491749cb1625a8a67fc87808146bdf44bafa554ded68478b7637be73e909f"
+  },
+  "freezeLog": [
+    {
+      "at": "2026-12-09T09:48:56.755Z",
+      "dbBytes": 29405184
+    }
+  ]
+}
